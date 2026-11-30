@@ -123,12 +123,42 @@ export function normalizeBodyViewProfiles(rig: Pick<Rig, "joints"> & Partial<Pic
 export interface PeerGroup {
   id: string;
   jointIds: string[];
+  /** Peer groups are symmetric; parent-child capsules keep their origin fixed. */
+  relationship?: "peer" | "parent-child";
+  /** Fixed start joint for a parent-child capsule. Must be one of jointIds. */
+  originJointId?: string;
+  /** Existing face retained for rotation/compatibility while this capsule renders it. */
+  sourceFaceId?: string;
   /** Optional virtual parent used as the group's rotation center. */
   centerJointId?: string;
   /** Draw the two member spheres and their camera-facing bridge as one derived capsule. */
   virtualCapsule?: boolean;
   /** Expansion origin for the derived first-to-second peer axis. */
   axisExpansionRule?: AxisExpansionRule;
+  /** False omits the bridge while retaining the two member joint spheres. */
+  tubeVisible?: boolean;
+  /** False leaves member joints visible but removes their direct canvas controls. */
+  memberJointsSelectable?: boolean;
+  /** Visual representation of a virtual capsule; peer behavior is unchanged. */
+  virtualCapsuleDisplay?: "capsule" | "joints";
+  /** Preferred direct-manipulation unit, independent from visual representation. */
+  interactionMode?: "capsule" | "joints";
+  /** Output-only capsule sections derived from this peer band. */
+  derivedCapsules?: DerivedCapsuleSection[];
+}
+
+export interface DerivedCapsuleSection {
+  id: string;
+  /** Optional derived capsule whose local frame is this section's frame. */
+  parentSectionId?: string;
+  offset: { x: number; y: number; z: number };
+  negativeDistance: number;
+  positiveDistance: number;
+  radius: number;
+  /** False keeps the two endpoint spheres but omits their connecting tube. */
+  tubeVisible?: boolean;
+  /** False keeps the section rendered but removes its direct canvas hit target. */
+  selectionEnabled?: boolean;
 }
 
 export interface JointPointRef {
@@ -225,6 +255,10 @@ export interface ArtShape {
   radiusY?: number;
   /** Model-space radius for a camera-facing 3D sphere. */
   radius?: number;
+  /** Optional local depth applied to every vertex, primarily for body attachments. */
+  depthOffset?: number;
+  /** Binds an appearance-only shape to a derived body frame instead of world depth. */
+  bodyAttachment?: "chest-band" | "chest-band-negative" | "chest-band-positive";
   color?: string;
   paletteId?: string;
   groupId?: string;

@@ -12,6 +12,24 @@ export interface SurfaceStack {
   order: number;
 }
 
+/**
+ * Topological role used by registration, selection and output. Rendering
+ * geometry remains volumetric, but its authored meaning is point/line/face:
+ * sphere -> point, capsule tube -> line, polygon -> face.
+ */
+export type RenderPrimitive = "point" | "line" | "face";
+
+/**
+ * Vector-graphic representation independent from the volumetric projection.
+ * Points are anchors, lines are open two-anchor paths, and faces are closed
+ * paths eligible for a fill. The renderer may give any of them thickness or
+ * depth, but does not change this authored topology.
+ */
+export type VectorGraphicElement =
+  | { primitive: "point"; anchors: [Point]; closed: false; fill: true; stroke: true }
+  | { primitive: "line"; anchors: [Point, Point]; closed: false; fill: false; stroke: true }
+  | { primitive: "face"; anchors: Point[]; closed: true; fill: true; stroke: true };
+
 export interface SphereRenderSurface extends SurfaceStack {
   kind: "sphere";
   id: string;
@@ -20,8 +38,10 @@ export interface SphereRenderSurface extends SurfaceStack {
   centerDepth: number;
   radius: number;
   bounds: SurfaceBounds;
-  source: "joint" | "shape";
+  source: "joint" | "shape" | "capsule";
   sourceId: string;
+  /** Stable identity for a tube endpoint occupying this sphere. */
+  endpointId?: string;
   attachedJointId?: string;
 }
 
@@ -35,6 +55,8 @@ export interface TubeRenderSurface extends SurfaceStack {
   endRadius: number;
   bounds: SurfaceBounds;
   jointIds: [string, string];
+  /** The two sphere endpoints joined by this tube, when they are rendered. */
+  endpointIds?: [string, string];
   endCap?: {
     center: Point;
     centerDepth: number;
@@ -62,6 +84,55 @@ export interface PolygonRenderSurface extends SurfaceStack {
 }
 
 export type RenderSurface = SphereRenderSurface | TubeRenderSurface | PolygonRenderSurface;
+
+/** Maps a render surface's geometry to its authored topological role. */
+export function renderPrimitiveOf(surface: RenderSurface): RenderPrimitive {
+  if (surface.kind === "sphere") return "point";
+  if (surface.kind === "tube") return "line";
+  return "face";
+}
+
+/** Converts depth-tested surface geometry to its ordinary vector topology. */
+export function vectorGraphicElementOf(surface: RenderSurface): VectorGraphicElement {
+  if (surface.kind === "sphere") {
+    return { primitive: "point", anchors: [surface.center], closed: false, fill: true, stroke: true };
+  }
+  if (surface.kind === "tube") {
+    return {
+      primitive: "line",
+      anchors: [
+        { x: (surface.points[0].x + surface.points[3].x) / 2, y: (surface.points[0].y + surface.points[3].y) / 2 },
+        { x: (surface.points[1].x + surface.points[2].x) / 2, y: (surface.points[1].y + surface.points[2].y) / 2 },
+      ],
+      closed: false,
+      fill: false,
+      stroke: true,
+    };
+  }
+  return { primitive: "face", anchors: surface.points, closed: true, fill: true, stroke: true };
+}
+
+/**
+ * One capsule is always submitted as two sphere surfaces and one tube
+ * surface. Renderers must register these independently before depth masking;
+ * emitting a capsule as one SVG group loses local camera depth.
+ */
+export interface CapsuleRenderSurfaces {
+  id: string;
+  startSphere: SphereRenderSurface;
+  tube: TubeRenderSurface;
+  endSphere: SphereRenderSurface;
+}
+
+/** Register a capsule's three independently depth-tested render surfaces. */
+export function createCapsuleRenderSurfaces(
+  id: string,
+  startSphere: SphereRenderSurface,
+  tube: TubeRenderSurface,
+  endSphere: SphereRenderSurface,
+): CapsuleRenderSurfaces {
+  return { id, startSphere, tube, endSphere };
+}
 
 export function boundsOf(points: readonly Point[]): SurfaceBounds {
   return {

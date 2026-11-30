@@ -15,6 +15,10 @@ export interface EditorViewState {
   selectedShapeId?: string | null;
   selectedShapeIds?: string[];
   selectedShapeVertexId?: string | null;
+  /** Selected render-only capsule derived from a peer group. */
+  selectedDerivedCapsuleId?: string | null;
+  /** Selected structural peer capsule; independent from its member joints. */
+  selectedPeerGroupId?: string | null;
   polygonDraft?: PolygonDraftPoint[];
   lineDraft?: PolygonDraftPoint[];
   selectedTarget: "joint" | "face";

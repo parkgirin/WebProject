@@ -142,6 +142,7 @@ test("shoulder capsule length moves only the anchored arm while keeping torso wi
   const rightElbowBefore = getJointWorldTransform(state.rig, "right-elbow");
   const peerDistance = state.getPeerGroupDistance("shoulder-band");
   const localElbow = { x: state.getJoint("left-elbow").x, y: state.getJoint("left-elbow").y };
+  const flatLengthBefore = state.getJoint("left-shoulder").capsuleFlatLengths?.x ?? 0;
 
   state.setJointCapsuleFlatLength("left-shoulder", "x", 60);
 
@@ -151,9 +152,9 @@ test("shoulder capsule length moves only the anchored arm while keeping torso wi
   assert.deepEqual(shoulderAfter, shoulderBefore);
   assert.equal(state.getPeerGroupDistance("shoulder-band"), peerDistance);
   assert.deepEqual({ x: state.getJoint("left-elbow").x, y: state.getJoint("left-elbow").y }, localElbow);
-  closeTo(elbowAfter.x, elbowBefore.x - 30);
+  closeTo(elbowAfter.x, elbowBefore.x - (60 - flatLengthBefore));
   closeTo(elbowAfter.y, elbowBefore.y);
-  closeTo(wristAfter.x, wristBefore.x - 30);
+  closeTo(wristAfter.x, wristBefore.x - (60 - flatLengthBefore));
   closeTo(wristAfter.y, wristBefore.y);
   assert.deepEqual(getJointWorldTransform(state.rig, "right-elbow"), rightElbowBefore);
 });

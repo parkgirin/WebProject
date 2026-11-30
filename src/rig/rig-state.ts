@@ -106,12 +106,20 @@ export function normalizePeerGroupCapsules(rig: Rig): void {
     && shoulderGroup.virtualCapsule === undefined) {
     shoulderGroup.virtualCapsule = true;
   }
+  if (shoulderGroup?.virtualCapsule) shoulderGroup.virtualCapsuleDisplay ??= "capsule";
+  if (shoulderGroup?.virtualCapsule) shoulderGroup.interactionMode ??= "capsule";
+  if (shoulderGroup?.virtualCapsule) shoulderGroup.tubeVisible ??= true;
+  if (shoulderGroup?.virtualCapsule) shoulderGroup.memberJointsSelectable ??= true;
 
   const hipGroup = rig.peerGroups.find((group) => group.id === "hip-band");
   const canonicalHips = hipGroup?.jointIds.length === 2
     && hipGroup.jointIds.includes("left-hip") && hipGroup.jointIds.includes("right-hip");
   if (!canonicalHips || !hipGroup) return;
   hipGroup.virtualCapsule ??= true;
+  if (hipGroup.virtualCapsule) hipGroup.virtualCapsuleDisplay ??= "capsule";
+  if (hipGroup.virtualCapsule) hipGroup.interactionMode ??= "capsule";
+  if (hipGroup.virtualCapsule) hipGroup.tubeVisible ??= true;
+  if (hipGroup.virtualCapsule) hipGroup.memberJointsSelectable ??= true;
   if (!hipGroup.virtualCapsule) return;
 
   // The capsule and its procedural waist bridge supersede the old tangent
@@ -348,6 +356,44 @@ export function normalizeArtShapeSpheres(rig: Rig): void {
   delete head.radiusY;
 }
 
+/** Upgrade legacy preset breast spheres into one tube-disabled derived capsule. */
+export function normalizeAvatarPresetBreastAttachments(rig: Rig): void {
+  const shoulderBand = rig.peerGroups.find((group) => group.id === "shoulder-band");
+  const chestBand = shoulderBand?.derivedCapsules?.find((section) => section.id === "chest-band");
+  // First-generation capsule breasts were stored in the shoulder frame.
+  // Preserve their world position while making their real parent explicit.
+  const existingBreastBand = shoulderBand?.derivedCapsules?.find((section) => section.id === "breast-band");
+  if (existingBreastBand && chestBand && !existingBreastBand.parentSectionId) {
+    existingBreastBand.parentSectionId = chestBand.id;
+    existingBreastBand.offset = {
+      x: existingBreastBand.offset.x - chestBand.offset.x,
+      y: existingBreastBand.offset.y - chestBand.offset.y,
+      z: existingBreastBand.offset.z - chestBand.offset.z,
+    };
+  }
+  const legacy = (rig.artShapes ?? []).filter((shape) => shape.id === "avatar-preset-breast-left" || shape.id === "avatar-preset-breast-right");
+  if (!legacy.length) return;
+  if (shoulderBand && chestBand && !shoulderBand.derivedCapsules?.some((section) => section.id === "breast-band")) {
+    const radius = legacy.reduce((sum, shape) => sum + (shape.radius ?? 1), 0) / legacy.length;
+    const verticalOffset = legacy.reduce((sum, shape) => {
+      const vertex = shape.vertices[0];
+      return sum + (vertex?.source === "joint-center" ? vertex.offsetY : 0);
+    }, 0) / legacy.length;
+    const depthOffset = legacy.reduce((sum, shape) => sum + (shape.depthOffset ?? 0), 0) / legacy.length;
+    shoulderBand.derivedCapsules ??= [];
+    shoulderBand.derivedCapsules.push({
+      id: "breast-band",
+      parentSectionId: "chest-band",
+      offset: { x: 0, y: verticalOffset, z: depthOffset },
+      negativeDistance: chestBand.negativeDistance,
+      positiveDistance: chestBand.positiveDistance,
+      radius,
+      tubeVisible: false,
+    });
+  }
+  rig.artShapes = (rig.artShapes ?? []).filter((shape) => !legacy.includes(shape));
+}
+
 export interface PolygonDraftPoint {
   x: number;
   y: number;
@@ -566,6 +612,32 @@ export function validateRig(
     if (group.axisExpansionRule !== undefined && !isValidAxisExpansionRule(group.axisExpansionRule)) {
       errors.push(`Invalid peer axis expansion rule: ${group.id}`);
     }
+    if (group.tubeVisible !== undefined && typeof group.tubeVisible !== "boolean") {
+      errors.push(`Peer capsule tube visibility must be boolean: ${group.id}`);
+    }
+    if (group.memberJointsSelectable !== undefined && typeof group.memberJointsSelectable !== "boolean") {
+      errors.push(`Peer capsule member selection must be boolean: ${group.id}`);
+    }
+    if (group.virtualCapsuleDisplay !== undefined
+      && group.virtualCapsuleDisplay !== "capsule" && group.virtualCapsuleDisplay !== "joints") {
+      errors.push(`Invalid peer capsule display: ${group.id}`);
+    }
+    if (group.relationship !== undefined && group.relationship !== "peer" && group.relationship !== "parent-child") {
+      errors.push(`Invalid capsule relationship: ${group.id}`);
+    }
+    if (group.originJointId && !members.has(group.originJointId)) errors.push(`Capsule origin must be a member: ${group.id}.${group.originJointId}`);
+    if (group.relationship === "parent-child" && !group.originJointId) errors.push(`Parent-child capsule needs an origin: ${group.id}`);
+    if (group.relationship === "parent-child" && group.originJointId) {
+      const childId = group.jointIds.find((id) => id !== group.originJointId);
+      const child = childId ? rig.joints.find((joint) => joint.id === childId) : undefined;
+      if (!child || child.parentJointId !== group.originJointId) {
+        errors.push(`부모-자식 가상 캡슐 구조가 직접 자식을 가리켜야 합니다: ${group.id}`);
+      }
+    }
+    if (group.sourceFaceId && !rig.faces.some((face) => face.id === group.sourceFaceId)) errors.push(`Unknown capsule source face: ${group.id}.${group.sourceFaceId}`);
+    if (group.interactionMode !== undefined && group.interactionMode !== "capsule" && group.interactionMode !== "joints") {
+      errors.push(`Invalid peer interaction mode: ${group.id}`);
+    }
     if (group.centerJointId) {
       const center = rig.joints.find((joint) => joint.id === group.centerJointId);
       if (!center?.isVirtual) errors.push(`Peer center must be a virtual joint: ${group.id}.${group.centerJointId}`);
@@ -760,6 +832,7 @@ export class RigState {
     normalizeConnectionControlAxes(rig);
     normalizeSurfaceProfiles(rig);
     normalizeArtShapeSpheres(rig);
+    normalizeAvatarPresetBreastAttachments(rig);
     rig.perspectiveEnabled ??= true;
     rig.outputPivot ??= { mode: "auto", space: "output-canvas", x: 300, y: 700 };
     rig.artShapes ??= [];
@@ -1471,6 +1544,12 @@ export class RigState {
     if (!Number.isFinite(distance) || distance < 0) return;
     const group = this.rig.peerGroups.find((candidate) => candidate.id === peerGroupId);
     if (!group || group.jointIds.length !== 2) return;
+    if (group.relationship === "parent-child") {
+      const originId = group.originJointId;
+      const endId = group.jointIds.find((id) => id !== originId);
+      if (originId && endId) this.setParentChildCapsuleDistance(originId, endId, distance);
+      return;
+    }
     const first = this.getJoint(group.jointIds[0]);
     const second = this.getJoint(group.jointIds[1]);
     const firstWorld = getJointWorldTransform(this.rig, first.id);
@@ -1546,11 +1625,97 @@ export class RigState {
     this.notify();
   }
 
+  /**
+   * Resizes a parent-child capsule in pose space. Unlike body-proportion
+   * editing, the requested capsule length is the visible current length, so
+   * the origin stays fixed even when the child has an existing pose scale.
+   */
+  private setParentChildCapsuleDistance(originId: string, childId: string, distance: number): void {
+    const child = this.getJoint(childId);
+    if (child.parentJointId !== originId) return;
+    const origin = this.getJoint(originId);
+    const originWorld = getJointWorldTransform(this.rig, origin.id);
+    const childWorld = getJointWorldTransform(this.rig, child.id);
+    const dx = childWorld.x - originWorld.x;
+    const dy = childWorld.y - originWorld.y;
+    const dz = child.z - origin.z;
+    const current = Math.hypot(dx, dy, dz);
+    const directionX = current > 1e-9 ? dx / current : 1;
+    const directionY = current > 1e-9 ? dy / current : 0;
+    const directionZ = current > 1e-9 ? dz / current : 0;
+    const previousZ = child.z;
+    this.setJointWorldPosition(child, originWorld.x + directionX * distance, originWorld.y + directionY * distance);
+    child.z = origin.z + directionZ * distance;
+    // Parent anchors (for example an outward shoulder capsule end) make the
+    // local joint vector differ from the rendered sphere-centre distance.
+    // Rebase to the resolved local vector so repeat edits stay exact.
+    child.baseOffset = { x: child.x, y: child.y, z: child.z - origin.z };
+    child.baseDistance = Math.hypot(child.baseOffset.x, child.baseOffset.y, child.baseOffset.z);
+    child.distancePercent = 100;
+    this.translateDescendantDepths(child.id, child.z - previousZ);
+    this.alignDirectConnectionAxes(child.id);
+    this.notify();
+  }
+
   /** Toggle a derived capsule bridge without changing either member joint. */
   public setPeerGroupVirtualCapsule(peerGroupId: string, enabled: boolean): void {
     const group = this.rig.peerGroups.find((candidate) => candidate.id === peerGroupId);
     if (!group || group.jointIds.length !== 2 || group.virtualCapsule === enabled) return;
     group.virtualCapsule = enabled;
+    if (enabled) group.virtualCapsuleDisplay ??= "capsule";
+    if (enabled) group.interactionMode ??= "capsule";
+    if (enabled) group.tubeVisible ??= true;
+    if (enabled) group.memberJointsSelectable ??= true;
+    this.notify();
+  }
+
+  /** Change only how a virtual capsule is drawn; its peer data remains intact. */
+  public setPeerGroupVirtualCapsuleDisplay(peerGroupId: string, display: "capsule" | "joints"): void {
+    const group = this.rig.peerGroups.find((candidate) => candidate.id === peerGroupId);
+    if (!group?.virtualCapsule || group.virtualCapsuleDisplay === display) return;
+    group.virtualCapsuleDisplay = display;
+    this.notify();
+  }
+
+  /** Set the preferred selection and transform unit for a virtual capsule. */
+  public setPeerGroupInteractionMode(peerGroupId: string, mode: "capsule" | "joints"): void {
+    const group = this.rig.peerGroups.find((candidate) => candidate.id === peerGroupId);
+    if (!group?.virtualCapsule || group.interactionMode === mode) return;
+    group.interactionMode = mode;
+    this.notify();
+  }
+
+  /** Toggle only the bridge of a virtual capsule; member spheres remain body joints. */
+  public setPeerGroupTubeVisible(peerGroupId: string, visible: boolean): void {
+    const group = this.rig.peerGroups.find((candidate) => candidate.id === peerGroupId);
+    if (!group?.virtualCapsule || group.tubeVisible === visible) return;
+    group.tubeVisible = visible;
+    this.notify();
+  }
+
+  /** Keep member joints rendered while optionally disabling their canvas selection controls. */
+  public setPeerGroupMemberJointsSelectable(peerGroupId: string, selectable: boolean): void {
+    const group = this.rig.peerGroups.find((candidate) => candidate.id === peerGroupId);
+    if (!group?.virtualCapsule || group.memberJointsSelectable === selectable) return;
+    group.memberJointsSelectable = selectable;
+    this.notify();
+  }
+
+  /** Update a renderable capsule derived from a two-member peer band. */
+  public setDerivedCapsuleSection(
+    peerGroupId: string,
+    sectionId: string,
+    changes: Partial<Pick<import("./types.ts").DerivedCapsuleSection, "offset" | "negativeDistance" | "positiveDistance" | "radius" | "tubeVisible" | "selectionEnabled">>,
+  ): void {
+    const group = this.rig.peerGroups.find((candidate) => candidate.id === peerGroupId);
+    const section = group?.derivedCapsules?.find((candidate) => candidate.id === sectionId);
+    if (!section) return;
+    if (changes.offset) section.offset = { ...changes.offset };
+    if (changes.negativeDistance !== undefined && Number.isFinite(changes.negativeDistance)) section.negativeDistance = Math.max(0, changes.negativeDistance);
+    if (changes.positiveDistance !== undefined && Number.isFinite(changes.positiveDistance)) section.positiveDistance = Math.max(0, changes.positiveDistance);
+    if (changes.radius !== undefined && Number.isFinite(changes.radius)) section.radius = Math.max(1, changes.radius);
+    if (changes.tubeVisible !== undefined) section.tubeVisible = changes.tubeVisible;
+    if (changes.selectionEnabled !== undefined) section.selectionEnabled = changes.selectionEnabled;
     this.notify();
   }
 
@@ -1774,6 +1939,15 @@ export class RigState {
     // the joint's world pose, but must not carry that endpoint binding onto an
     // unrelated joint.
     delete joint.parentAnchor;
+    // A fixed-origin capsule describes a direct hierarchy edge. Reparenting
+    // either endpoint removes only the now-invalid derived relationship; the
+    // actual joints and their rendered legacy tube remain intact.
+    this.rig.peerGroups = this.rig.peerGroups.filter((group) => group.relationship !== "parent-child"
+      || !group.jointIds.includes(jointId)
+      || (() => {
+        const childId = group.jointIds.find((id) => id !== group.originJointId);
+        return childId ? this.getJoint(childId).parentJointId === group.originJointId : false;
+      })());
     this.setJointWorldPosition(joint, world.x, world.y);
     const parentRotation = parentJointId
       ? getJointWorldTransform(this.rig, parentJointId).rotation
@@ -2596,7 +2770,10 @@ export class RigState {
   }
 
   private getGroupStackOrder(groupId: string | undefined): number {
-    return groupId ? this.getLayerGroup(groupId).order : 0;
+    // Groups are visibility/organization containers only. Legacy `order`
+    // values remain readable in old JSON but do not affect 3D rendering.
+    void groupId;
+    return 0;
   }
 
   private getJointStackOrder(joint: Rig["joints"][number]): number {

@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="680" viewBox="0 0 1200 680">
+  <style>
+    .title { font: 700 22px sans-serif; fill: #24211d; }
+    .label { font: 600 16px sans-serif; fill: #24211d; }
+    .note { font: 14px sans-serif; fill: #625c52; }
+    .edge { stroke: #24211d; stroke-width: 4; stroke-linejoin: round; }
+    .guide { stroke: #318c78; stroke-width: 4; stroke-dasharray: 9 6; fill: none; }
+  </style>
+  <rect width="1200" height="680" fill="#fcfbf8"/>
+  <text class="title" x="80" y="58">정면 — 캡슐 단면과 전이 면</text>
+  <text class="title" x="780" y="58">90° 측면 — 단면 축약</text>
+
+  <!-- Front: arm pivots and shoulder band -->
+  <g class="edge">
+    <path d="M 120 164 H 545" fill="none" stroke="#f6c843" stroke-width="58" stroke-linecap="round"/>
+    <circle cx="175" cy="164" r="34" fill="#ff7e2c"/>
+    <circle cx="490" cy="164" r="34" fill="#ff7e2c"/>
+    <circle cx="110" cy="164" r="34" fill="#f6c843"/>
+    <circle cx="555" cy="164" r="34" fill="#f6c843"/>
+  </g>
+  <!-- Shoulder to chest link -->
+  <path class="edge" d="M 175 198 L 490 198 L 452 335 L 213 335 Z" fill="#ef3340"/>
+  <!-- Derived chest capsule -->
+  <g class="edge" fill="#beb6e2">
+    <path d="M 213 335 H 452" stroke="#beb6e2" stroke-width="72" stroke-linecap="round"/>
+    <circle cx="213" cy="335" r="36"/>
+    <circle cx="452" cy="335" r="36"/>
+  </g>
+  <!-- Chest to waist link -->
+  <path class="edge" d="M 213 371 L 452 371 L 475 522 L 190 522 Z" fill="#8ccfe0"/>
+  <!-- Waist capsule -->
+  <g class="edge" fill="#8ccfe0">
+    <path d="M 190 522 H 475" stroke="#8ccfe0" stroke-width="72" stroke-linecap="round"/>
+    <circle cx="190" cy="522" r="36"/>
+    <circle cx="475" cy="522" r="36"/>
+  </g>
+  <text class="label" x="242" y="113">어깨 밴드 캡슐</text>
+  <text class="label" x="270" y="286">어깨 → 가슴 전이 면</text>
+  <text class="label" x="276" y="345">가슴 가상 캡슐</text>
+  <text class="label" x="270" y="446">가슴 → 허리 전이 면</text>
+  <text class="label" x="296" y="590">허리 캡슐</text>
+
+  <!-- Side view: the paired spheres collapse to a section sphere -->
+  <path class="edge" d="M 930 133 L 794 316 L 864 352 L 1000 166 Z" fill="#ef3340"/>
+  <path class="edge" d="M 864 352 L 1000 166 L 1022 515 L 934 548 Z" fill="#8ccfe0"/>
+  <circle class="edge" cx="1000" cy="166" r="40" fill="#ef3340"/>
+  <circle class="edge" cx="829" cy="334" r="40" fill="#beb6e2"/>
+  <circle class="edge" cx="978" cy="548" r="40" fill="#8ccfe0"/>
+  <path class="guide" d="M 1042 172 L 1058 540"/>
+  <text class="label" x="850" y="108">어깨 단면</text>
+  <text class="label" x="730" y="385">가슴 단면</text>
+  <text class="label" x="902" y="613">허리 단면</text>
+  <text class="note" x="764" y="650">각 밴드의 좌·우 관절 구는 측면에서 하나의 단면으로 축약된다.</text>
+</svg>

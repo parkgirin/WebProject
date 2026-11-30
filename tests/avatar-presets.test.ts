@@ -79,6 +79,37 @@ test("all seven avatar presets apply their app dimensions to a valid rig", () =>
   }
 });
 
+test("female presets use a tube-disabled derived capsule instead of breast art shapes", () => {
+  const state = new RigState(createDefaultRig());
+  applyAvatarProportionPreset(state, "female");
+  const breastBand = state.rig.peerGroups.find((group) => group.id === "shoulder-band")?.derivedCapsules
+    ?.find((section) => section.id === "breast-band");
+  assert.equal(breastBand?.tubeVisible, false);
+  close(breastBand?.radius ?? 0, getAvatarProportionPreset("female")!.breasts!.radius);
+  assert.equal(state.rig.artShapes?.some((shape) => shape.id.startsWith("avatar-preset-breast-")), false);
+});
+
+test("legacy breast capsules are rebased from the shoulder frame to their chest parent", () => {
+  const source = new RigState(createDefaultRig());
+  applyAvatarProportionPreset(source, "female");
+  const legacy = structuredClone(source.rig);
+  const shoulderBand = legacy.peerGroups.find((group) => group.id === "shoulder-band")!;
+  const chestBand = shoulderBand.derivedCapsules!.find((section) => section.id === "chest-band")!;
+  const breastBand = shoulderBand.derivedCapsules!.find((section) => section.id === "breast-band")!;
+  // This is the persisted format written before breast-band had an explicit
+  // chest parent: its offset is in the shoulder-band frame.
+  breastBand.parentSectionId = undefined;
+  breastBand.offset = { x: 7, y: 46, z: 19 };
+
+  const restored = new RigState(legacy);
+  const migrated = restored.rig.peerGroups.find((group) => group.id === "shoulder-band")!.derivedCapsules!
+    .find((section) => section.id === "breast-band")!;
+  assert.equal(migrated.parentSectionId, "chest-band");
+  close(migrated.offset.x, 7 - chestBand.offset.x);
+  close(migrated.offset.y, 46 - chestBand.offset.y);
+  close(migrated.offset.z, 19 - chestBand.offset.z);
+});
+
 test("avatar preset preserves pose and colors and undoes as one operation", () => {
   const state = new RigState(createDefaultRig());
   state.rotateChildAroundParent("left-elbow", 35);
@@ -185,24 +216,33 @@ test("trapezoid female keeps a larger hip joint than its knee", () => {
   close(state.getPeerGroupDistance("hip-band")!, 79.2);
 });
 
-test("standard and slim male share shoulder width while the slim waist remains narrower", () => {
+test("standard and slim male keep their previous outer arm span while the slim waist remains narrower", () => {
   const standard = AVATAR_PROPORTION_PRESETS.find((preset) => preset.id === "male-standard")!;
   const slim = AVATAR_PROPORTION_PRESETS.find((preset) => preset.id === "male-slim")!;
-  assert.equal(slim.shoulderDistance, standard.shoulderDistance);
+  close(standard.shoulderDistance / 2 + standard.shoulderFlatLength, 85.5);
+  close(slim.shoulderDistance / 2 + slim.shoulderFlatLength, 84.75);
+  assert.ok(slim.shoulderDistance < standard.shoulderDistance);
   assert.ok(slim.waistRadius < standard.waistRadius);
   assert.equal(slim.waistRadius, 39);
 });
 
-test("straight neutral aligns shoulder centers with both waist edges", () => {
+test("straight neutral preserves its outer arm pivots while moving shoulder anchors inward", () => {
   const preset = AVATAR_PROPORTION_PRESETS.find((candidate) => candidate.id === "neutral-straight")!;
-  assert.equal(preset.shoulderDistance, preset.waistRadius * 2);
-  assert.equal(preset.shoulderDistance, 120);
-  assert.equal(preset.waistRadius, 60);
+  assert.equal(preset.shoulderDistance, 64);
+  assert.equal(preset.shoulderDistance / 2 + preset.shoulderFlatLength, 96);
+  assert.equal(preset.waistRadius, 62);
   assert.equal(preset.armRadius, preset.hipRadius);
   assert.equal(preset.hipRadius, preset.kneeRadius);
   assert.equal(preset.wristRadius, preset.armRadius);
   assert.equal(preset.ankleRadius, preset.kneeRadius);
-  assert.equal(preset.shoulderFlatLength, preset.armRadius);
+  assert.equal(preset.shoulderFlatLength, 64);
+  const straightOuterHalfWidth = preset.shoulderDistance / 2 + preset.armRadius;
+  const torsoOuterHalfWidth = preset.chestBandDistance / 2 + preset.chestBandRadius;
+  assert.equal(preset.waistRadius, torsoOuterHalfWidth);
+  assert.equal(preset.hipDistance / 2 + preset.hipRadius, torsoOuterHalfWidth);
+  assert.equal(straightOuterHalfWidth, torsoOuterHalfWidth);
+  assert.equal(preset.hipDistance - preset.hipRadius * 2, 4);
+  assert.equal(preset.shoulderDistance / 2 + preset.shoulderFlatLength - preset.armRadius - torsoOuterHalfWidth, 4);
   assert.deepEqual(preset.depthProfile, { chest: 0, waist: 0, pelvis: 0, hip: 0, knee: 0, ankle: 0 });
 });
 
@@ -218,10 +258,18 @@ test("non-straight presets taper the leg and place its knee ahead of the hip", (
   }
 });
 
-test("non-straight presets use compact rounded shoulder capsules", () => {
+test("shoulder capsules keep the previous outer arm pivots while their torso anchors move inward", () => {
   for (const preset of AVATAR_PROPORTION_PRESETS) {
-    if (preset.id === "neutral-straight") continue;
-    close(preset.shoulderFlatLength, preset.armRadius * 0.5);
+    const previousOuterPivot = ({
+      large: 96,
+      "male-standard": 85.5,
+      "male-slim": 84.75,
+      female: 75.75,
+      "female-trapezoid": 76.5,
+      "neutral-straight": 96,
+      "child-neutral": 63,
+    } as const)[preset.id];
+    close(preset.shoulderDistance / 2 + preset.shoulderFlatLength, previousOuterPivot);
   }
 });
 
@@ -236,7 +284,7 @@ test("new rigs are constructed directly with the straight neutral preset", () =>
   close(waist.radius + (waist.capsuleFlatLengths?.x ?? 0) / 2, preset.waistRadius);
   const shoulder = state.getJoint("left-shoulder");
   close(shoulder.radius, preset.armRadius);
-  close(shoulder.capsuleFlatLengths?.x ?? 0, preset.armRadius);
+  close(shoulder.capsuleFlatLengths?.x ?? 0, preset.shoulderFlatLength);
   assert.equal(shoulder.capsuleFlatAlignment, "peer-outward");
   close(state.getJoint("left-hip").radius, preset.hipRadius);
   close(getJointWorldTransform(state.rig, "scene-root").y, preset.rootY);

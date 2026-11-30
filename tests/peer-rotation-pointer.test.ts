@@ -77,6 +77,7 @@ test("clicking a virtual capsule selects both peer joints instead of its legacy 
   } as unknown as SVGSVGElement;
   let selected: { jointId: string | null; axisId: string | null; jointIds: string[] } | null = null;
   let selectedFace: string | null = null;
+  let selectedPeerGroup: string | null = null;
   const originalWindow = globalThis.window;
   Object.assign(globalThis, { window: { addEventListener: () => {}, removeEventListener: () => {} } });
   try {
@@ -84,6 +85,7 @@ test("clicking a virtual capsule selects both peer joints instead of its legacy 
       state, getSelection: () => ({ jointId: null, axisId: null, jointIds: [] }),
       getEditBodyProportions: () => false, getPaintColor: () => null, getLayerToolActive: () => false,
       setSelection: (selection) => { selected = selection; }, setSelectedFace: (faceId) => { selectedFace = faceId; },
+      setSelectedPeerGroup: (peerGroupId) => { selectedPeerGroup = peerGroupId; },
     });
 
     hostEvents.get("pointerdown")!({
@@ -97,6 +99,7 @@ test("clicking a virtual capsule selects both peer joints instead of its legacy 
 
     assert.deepEqual(selected?.jointIds, ["left-shoulder", "right-shoulder"]);
     assert.equal(selectedFace, null);
+    assert.equal(selectedPeerGroup, "shoulder-band");
     controller.destroy();
   } finally {
     if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;

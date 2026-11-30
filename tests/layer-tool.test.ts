@@ -9,9 +9,9 @@ function renderedStack(state: RigState): string[] {
   const group = (id?: string) => state.rig.groups.find((item) => item.id === id);
   return [
     ...state.rig.joints.filter((joint) => joint.bodyVisible && (group(joint.groupId)?.visible ?? true))
-      .map((joint) => ({ key: `joint:${joint.id}`, order: (group(joint.groupId)?.order ?? 0) + joint.renderOrder })),
+      .map((joint) => ({ key: `joint:${joint.id}`, order: joint.renderOrder })),
     ...state.rig.faces.filter((face) => group(face.groupId)?.visible ?? true)
-      .map((face) => ({ key: `face:${face.id}`, order: (group(face.groupId)?.order ?? 0) + state.getFaceLayerOrder(face.id) })),
+      .map((face) => ({ key: `face:${face.id}`, order: state.getFaceLayerOrder(face.id) })),
   ].sort((a, b) => a.order - b.order || a.key.localeCompare(b.key)).map((entry) => entry.key);
 }
 
@@ -128,36 +128,22 @@ test("moving backward crosses exactly one item, including ties, and supports und
   assert.deepEqual(renderedStack(state), [before[index], ...before.filter((_, i) => i !== index)]);
 });
 
-test("group ordering moves one step or to an end, handles ties and preserves item layers", () => {
+test("legacy group ordering no longer changes the render stack", () => {
   const state = new RigState(createDefaultRig());
-  const groups = () => [...state.rig.groups].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)).map((group) => group.id);
-  const layers = () => state.rig.joints.map((joint) => joint.renderOrder);
-  const before = groups();
-  const originalLayers = layers();
-  const index = before.indexOf("left-arm");
+  const before = renderedStack(state);
+  state.setLayerGroupOrder("left-arm", 999);
   state.moveLayerGroupInStack("left-arm", 1, false);
-  const expected = [...before];
-  [expected[index], expected[index + 1]] = [expected[index + 1], expected[index]];
-  assert.deepEqual(groups(), expected);
-  assert.deepEqual(layers(), originalLayers);
-  state.undo();
-  assert.deepEqual(groups(), before);
-  state.redo();
-  assert.deepEqual(groups(), expected);
-  state.moveLayerGroupInStack("left-arm", -1, true);
-  assert.equal(groups()[0], "left-arm");
-  state.moveLayerGroupInStack("left-arm", 1, true);
-  assert.equal(groups().at(-1), "left-arm");
+  assert.deepEqual(renderedStack(state), before);
 });
 
-test("group ordering handles maximum and minimum offsets", () => {
+test("legacy group offsets do not affect item ordering", () => {
   const rig = createDefaultRig();
   rig.groups.forEach((group) => { group.order = 999; });
   const state = new RigState(rig);
+  const before = renderedStack(state);
   state.moveLayerGroupInStack("head", 1, true);
-  const sorted = () => [...state.rig.groups].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
-  assert.equal(sorted().at(-1)?.id, "head");
+  assert.deepEqual(renderedStack(state), before);
   state.rig.groups.forEach((group) => { group.order = -999; });
   state.moveLayerGroupInStack("head", -1, true);
-  assert.equal(sorted()[0].id, "head");
+  assert.deepEqual(renderedStack(state), before);
 });

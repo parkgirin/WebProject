@@ -27,6 +27,12 @@ export interface AvatarProportionPreset {
   hipRadius: number;
   kneeRadius: number;
   ankleRadius: number;
+  /** Virtual capsule joining the shoulder band to the waist section. */
+  chestBandDistance: number;
+  chestBandRadius: number;
+  chestBandOffset: number;
+  chestBandDepth: number;
+  breasts?: { radius: number; verticalOffset: number; depthOffset: number };
   chestDistance: number;
   torsoExpansionLength: number;
   torsoForwardAngle: number;
@@ -58,32 +64,31 @@ const ADULT_LENGTHS = {
 
 export const AVATAR_PROPORTION_PRESETS: readonly AvatarProportionPreset[] = [
   { id: "large", name: "대형", description: "넓어진 어깨와 큰 체격", ...ADULT_LENGTHS,
-    shoulderDistance: 168, shoulderFlatLength: 12, waistRadius: 48, hipDistance: 62.4, armRadius: 24, wristRadius: 27, hipRadius: 30, kneeRadius: 27, ankleRadius: 30,
+    shoulderDistance: 150, shoulderFlatLength: 21, waistRadius: 48, hipDistance: 62.4, armRadius: 24, wristRadius: 27, hipRadius: 30, kneeRadius: 27, ankleRadius: 30, chestBandDistance: 90, chestBandRadius: 28, chestBandOffset: 48, chestBandDepth: 3,
     torsoExpansionLength: 54, torsoForwardAngle: 12,
     depthProfile: { chest: 0, waist: 5, pelvis: -7, hip: -12, knee: 3, ankle: 5 } },
   { id: "male-standard", name: "일반 남성체", description: "표준 균형형", ...ADULT_LENGTHS,
-    shoulderDistance: 150, shoulderFlatLength: 10.5, waistRadius: 42, hipDistance: 63, armRadius: 21, wristRadius: 24, hipRadius: 28.5, kneeRadius: 25.5, ankleRadius: 28,
+    shoulderDistance: 136, shoulderFlatLength: 17.5, waistRadius: 42, hipDistance: 63, armRadius: 21, wristRadius: 24, hipRadius: 28.5, kneeRadius: 25.5, ankleRadius: 28, chestBandDistance: 78, chestBandRadius: 24, chestBandOffset: 48, chestBandDepth: 2,
     depthProfile: { chest: 0, waist: 4, pelvis: -6, hip: -10, knee: 2, ankle: 4 } },
   { id: "male-slim", name: "슬림 남성체", description: "기본 여성체와 같은 인물의 남성형", ...ADULT_LENGTHS,
-    shoulderDistance: 150, shoulderFlatLength: 9.75, waistRadius: 39, hipDistance: 66, armRadius: 19.5, wristRadius: 22, hipRadius: 28.5, kneeRadius: 24.5, ankleRadius: 27,
+    shoulderDistance: 134, shoulderFlatLength: 17.75, waistRadius: 39, hipDistance: 66, armRadius: 19.5, wristRadius: 22, hipRadius: 28.5, kneeRadius: 24.5, ankleRadius: 27, chestBandDistance: 76, chestBandRadius: 22, chestBandOffset: 48, chestBandDepth: 2,
     torsoExpansionLength: 45, torsoForwardAngle: 6,
     depthProfile: { chest: 0, waist: 5, pelvis: -5, hip: -9, knee: 3, ankle: 5 } },
   { id: "female", name: "기본 여성체", description: "슬림 남성체와 같은 인물의 여성형", ...ADULT_LENGTHS,
-    shoulderDistance: 132, shoulderFlatLength: 9.75, waistRadius: 36, hipDistance: 84, armRadius: 19.5, wristRadius: 22, hipRadius: 28.5, kneeRadius: 24, ankleRadius: 27,
+    shoulderDistance: 120, shoulderFlatLength: 15.75, waistRadius: 36, hipDistance: 84, armRadius: 19.5, wristRadius: 22, hipRadius: 28.5, kneeRadius: 24, ankleRadius: 27, chestBandDistance: 66, chestBandRadius: 21, chestBandOffset: 48, chestBandDepth: 3, breasts: { radius: 22, verticalOffset: -18, depthOffset: 14 },
     torsoExpansionLength: 45, torsoForwardAngle: 6,
     depthProfile: { chest: 0, waist: 6, pelvis: -8, hip: -14, knee: 3, ankle: 5 } },
   { id: "female-trapezoid", name: "사다리꼴 여성체", description: "고관절에서 무릎까지 점진 축소", ...ADULT_LENGTHS,
-    shoulderDistance: 132, shoulderFlatLength: 10.5, waistRadius: 36, hipDistance: 79.2, armRadius: 21, wristRadius: 24, hipRadius: 38.4, kneeRadius: 27, ankleRadius: 30,
+    shoulderDistance: 120, shoulderFlatLength: 16.5, waistRadius: 36, hipDistance: 79.2, armRadius: 21, wristRadius: 24, hipRadius: 38.4, kneeRadius: 27, ankleRadius: 30, chestBandDistance: 68, chestBandRadius: 22, chestBandOffset: 48, chestBandDepth: 3, breasts: { radius: 24, verticalOffset: -18, depthOffset: 15 },
     torsoExpansionLength: 45, torsoForwardAngle: 7,
     depthProfile: { chest: 0, waist: 6, pelvis: -10, hip: -18, knee: 4, ankle: 6 } },
   { id: "neutral-straight", name: "직선형 기본체", description: "굴곡이 적은 기본 픽토그램형", ...ADULT_LENGTHS,
-    shoulderDistance: 120, shoulderFlatLength: 30, waistRadius: 60, hipDistance: 60, armRadius: 30, wristRadius: 30, hipRadius: 30, kneeRadius: 30, ankleRadius: 30,
+    shoulderDistance: 64, shoulderFlatLength: 64, waistRadius: 62, hipDistance: 64, armRadius: 30, wristRadius: 30, hipRadius: 30, kneeRadius: 30, ankleRadius: 30, chestBandDistance: 64, chestBandRadius: 30, chestBandOffset: 48, chestBandDepth: 0,
     torsoExpansionLength: 48, torsoForwardAngle: 4,
     depthProfile: { chest: 0, waist: 0, pelvis: 0, hip: 0, knee: 0, ankle: 0 } },
   { id: "child-neutral", name: "아동체", description: "성별 구분 없는 4등신", rootY: 422,
-    shoulderDistance: 108, shoulderFlatLength: 9, waistRadius: 42, hipDistance: 50.4, armRadius: 18, wristRadius: 20, hipRadius: 24, kneeRadius: 21, ankleRadius: 23,
-    chestDistance: 84, torsoExpansionLength: 39, torsoForwardAngle: 4,
-    headDistance: 78, armSegmentLength: 69, upperLegLength: 78, lowerLegLength: 96,
+    shoulderDistance: 96, shoulderFlatLength: 15, waistRadius: 42, hipDistance: 50.4, armRadius: 18, wristRadius: 20, hipRadius: 24, kneeRadius: 21, ankleRadius: 23, chestBandDistance: 56, chestBandRadius: 19, chestBandOffset: 42, chestBandDepth: 1,
+    chestDistance: 84, torsoExpansionLength: 39, torsoForwardAngle: 4, headDistance: 78, armSegmentLength: 69, upperLegLength: 78, lowerLegLength: 96,
     depthProfile: { chest: 0, waist: 2, pelvis: -3, hip: -5, knee: 1, ankle: 3 } },
 ];
 
@@ -99,7 +104,7 @@ export function applyAvatarProportionPreset(state: RigState, presetId: AvatarPre
   const previousDepthProfile = inferCurrentAvatarPreset(state).depthProfile;
   state.beginHistoryTransaction();
   try {
-    state.rig.artShapes = (state.rig.artShapes ?? []).filter((shape) => !shape.id.startsWith("body-preset-"));
+    state.rig.artShapes = (state.rig.artShapes ?? []).filter((shape) => !shape.id.startsWith("body-preset-") && !shape.id.startsWith("avatar-preset-"));
     setDistance(state, "pelvis-pivot", "scene-root", 60);
     setDistance(state, "waist", "pelvis-pivot", 60);
     // rootY is an initial document placement, not a body dimension. Applying a
@@ -124,6 +129,22 @@ export function applyAvatarProportionPreset(state: RigState, presetId: AvatarPre
         positiveDistance: preset.torsoExpansionLength,
       },
     };
+    const shoulderBand = state.rig.peerGroups.find((group) => group.id === "shoulder-band");
+    if (shoulderBand) {
+      const chestBand = { id: "chest-band", offset: { x: 0, y: preset.chestBandOffset, z: preset.chestBandDepth }, negativeDistance: preset.chestBandDistance / 2, positiveDistance: preset.chestBandDistance / 2, radius: preset.chestBandRadius };
+      shoulderBand.derivedCapsules = [
+        chestBand,
+        ...(preset.breasts ? [{
+          id: "breast-band",
+          parentSectionId: "chest-band",
+          offset: { x: 0, y: preset.breasts.verticalOffset, z: preset.breasts.depthOffset },
+          negativeDistance: chestBand.negativeDistance,
+          positiveDistance: chestBand.positiveDistance,
+          radius: preset.breasts.radius,
+          tubeVisible: false,
+        }] : []),
+      ];
+    }
 
     for (const side of ["left", "right"] as const) {
       setDistance(state, `${side}-elbow`, `${side}-shoulder`, preset.armSegmentLength);

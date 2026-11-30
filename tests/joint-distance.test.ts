@@ -157,6 +157,26 @@ test("authored joint axes use the shared expansion rule directly", () => {
   assert.notDeepEqual(getAxisPoint(state.rig, waist, axis, 1), { x: center.x, y: center.y });
 });
 
+test("a parent-child virtual capsule keeps its declared origin fixed while resizing its child", () => {
+  const state = new RigState(createDefaultRig());
+  state.rig.peerGroups.push({
+    id: "left-upper-arm-capsule",
+    jointIds: ["left-shoulder", "left-elbow"],
+    relationship: "parent-child",
+    originJointId: "left-shoulder",
+    sourceFaceId: "left-upper-arm",
+    virtualCapsule: true,
+  });
+  const shoulder = position(state, "left-shoulder");
+  const wrist = position(state, "left-wrist");
+
+  state.setPeerGroupDistance("left-upper-arm-capsule", 180);
+
+  assert.deepEqual(position(state, "left-shoulder"), shoulder);
+  close(distance(state, "left-shoulder", "left-elbow"), 180);
+  assert.notDeepEqual(position(state, "left-wrist"), wrist);
+});
+
 test("peer groups toggle their virtual capsule without changing joint transforms", () => {
   const state = new RigState(createDefaultRig());
   const before = state.rig.peerGroups.find((group) => group.id === "shoulder-band")!;
@@ -204,4 +224,20 @@ test("distance fields appear only for actual parent, child or peer relationships
   assert.doesNotMatch(element.innerHTML, /data-add-peer-center="hip-band"/);
   render("isolated");
   assert.doesNotMatch(element.innerHTML, /관절 간 거리/);
+});
+
+test("a selected peer capsule exposes only capsule properties", () => {
+  const state = new RigState(createDefaultRig());
+  const viewState: EditorViewState = { outlinesVisible: true, hideSameJointEdges: true,
+    selectedFaceId: "torso", selectedTarget: "joint", selectedPeerGroupId: "shoulder-band",
+    inspectorTab: "selection", editBodyProportions: false, activeTool: "select", paintColor: "#dca27b", paintPaletteId: null };
+  const element = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] } as unknown as HTMLElement;
+
+  renderInspector(element, state, { jointId: "right-shoulder", jointIds: ["left-shoulder", "right-shoulder"], axisId: null }, () => {}, viewState, () => {});
+
+  assert.match(element.innerHTML, /선택 가상 캡슐/);
+  assert.match(element.innerHTML, /shoulder-band/);
+  assert.match(element.innerHTML, /data-peer-distance="shoulder-band"/);
+  assert.doesNotMatch(element.innerHTML, /관절 속성/);
+  assert.doesNotMatch(element.innerHTML, /월드 X/);
 });

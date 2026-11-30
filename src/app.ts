@@ -627,6 +627,8 @@ export function createApp(container: HTMLDivElement): void {
     const firstJoint = rig.joints.find((joint) => !joint.isVirtual) ?? rig.joints[0];
     selection = { jointId: firstJoint?.id ?? null, axisId: null, jointIds: firstJoint ? [firstJoint.id] : [] };
     viewState.selectedTarget = "joint";
+    viewState.selectedDerivedCapsuleId = null;
+    viewState.selectedPeerGroupId = null;
     viewState.selectedFaceId = rig.faces[0]?.id ?? "";
     viewState.selectedShapeId = null;
     viewState.selectedShapeIds = [];
@@ -710,6 +712,8 @@ export function createApp(container: HTMLDivElement): void {
         : uniqueIds.at(-1) ?? null,
     };
     viewState.selectedTarget = "joint";
+    viewState.selectedPeerGroupId = null;
+    viewState.selectedDerivedCapsuleId = null;
     viewState.selectedShapeId = null;
     viewState.selectedShapeIds = [];
     viewState.selectedShapeVertexId = null;
@@ -718,6 +722,10 @@ export function createApp(container: HTMLDivElement): void {
   const setViewState = (next: Partial<EditorViewState>) => {
     if ("selectedShapeId" in next && !("selectedShapeIds" in next)) {
       next.selectedShapeIds = next.selectedShapeId ? [next.selectedShapeId] : [];
+    }
+    if (next.selectedTarget === "face" || "selectedShapeId" in next) {
+      next.selectedDerivedCapsuleId = null;
+      next.selectedPeerGroupId = null;
     }
     Object.assign(viewState, next);
     render();
@@ -1042,7 +1050,10 @@ export function createApp(container: HTMLDivElement): void {
       return true;
     },
     setSelection,
-    setSelectedFace: (selectedFaceId) => setViewState({ selectedFaceId, selectedTarget: "face", selectedShapeId: null, selectedShapeVertexId: null }),
+    setSelectedFace: (selectedFaceId) => setViewState({ selectedFaceId, selectedTarget: "face", selectedShapeId: null, selectedShapeVertexId: null, selectedDerivedCapsuleId: null }),
+    getSelectedDerivedCapsuleId: () => viewState.selectedDerivedCapsuleId,
+    setSelectedDerivedCapsule: (_peerGroupId, sectionId) => setViewState({ selectedDerivedCapsuleId: sectionId, selectedPeerGroupId: null, selectedTarget: "joint", inspectorTab: "selection" }),
+    setSelectedPeerGroup: (peerGroupId) => setViewState({ selectedPeerGroupId: peerGroupId, selectedDerivedCapsuleId: null, selectedTarget: "joint", inspectorTab: "selection" }),
     setSelectedShape: (selectedShapeId, selectedShapeVertexId, additive = false) => {
       const selected = new Set(viewState.selectedShapeIds ?? []);
       if (additive && selected.has(selectedShapeId)) selected.delete(selectedShapeId);

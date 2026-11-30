@@ -33,8 +33,8 @@ export function createDefaultRig(): Rig {
       { id: "waist", groupId: "torso", parentJointId: "pelvis-pivot", x: 0, y: -60, z: depth.waist, localRotation: 0, radius: preset.armRadius, surfaceProfileId: "rounded-rect", surfaceScale: { x: 1, y: 1, z: 1 }, capsuleFlatAxes: ["x"], capsuleFlatLengths: { x: Math.max(0, (preset.waistRadius - preset.armRadius) * 2) }, capsuleAxisExpansionRules: { x: { mode: "centered" } }, axes: [{ id: "upper-torso", angle: 0, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 10, guideVisible: true, bodyVisible: true },
       { id: "chest", groupId: "torso", parentJointId: "waist", x: 0, y: -preset.chestDistance, z: depth.chest, localRotation: 0, radius: 18, axes: [{ id: "neck", angle: 0, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 10, guideVisible: true, bodyVisible: false },
       { id: "head", groupId: "head", parentJointId: "chest", x: 0, y: -preset.headDistance, z: depth.chest, localRotation: 0, radius: 18, axes: [], renderOrder: 30, guideVisible: true, bodyVisible: false },
-      { id: "left-shoulder", groupId: "left-arm", parentJointId: "chest", x: -shoulderOffset, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, surfaceProfileId: "rounded-rect", surfaceScale: { x: 1, y: 1, z: 1 }, capsuleFlatAxes: ["x"], capsuleFlatLengths: { x: preset.armRadius }, capsuleAxisExpansionRules: { x: { mode: "directional", fixedSide: -1 } }, capsuleFlatAlignment: "peer-outward", axes: [{ id: "upper-arm", angle: 90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 18, guideVisible: true, bodyVisible: true },
-      { id: "right-shoulder", groupId: "right-arm", parentJointId: "chest", x: shoulderOffset, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, surfaceProfileId: "rounded-rect", surfaceScale: { x: 1, y: 1, z: 1 }, capsuleFlatAxes: ["x"], capsuleFlatLengths: { x: preset.armRadius }, capsuleAxisExpansionRules: { x: { mode: "directional", fixedSide: -1 } }, capsuleFlatAlignment: "peer-outward", axes: [{ id: "upper-arm", angle: -90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 22, guideVisible: true, bodyVisible: true },
+      { id: "left-shoulder", groupId: "left-arm", parentJointId: "chest", x: -shoulderOffset, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, surfaceProfileId: "rounded-rect", surfaceScale: { x: 1, y: 1, z: 1 }, capsuleFlatAxes: ["x"], capsuleFlatLengths: { x: preset.shoulderFlatLength }, capsuleAxisExpansionRules: { x: { mode: "directional", fixedSide: -1 } }, capsuleFlatAlignment: "peer-outward", axes: [{ id: "upper-arm", angle: 90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 18, guideVisible: true, bodyVisible: true },
+      { id: "right-shoulder", groupId: "right-arm", parentJointId: "chest", x: shoulderOffset, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, surfaceProfileId: "rounded-rect", surfaceScale: { x: 1, y: 1, z: 1 }, capsuleFlatAxes: ["x"], capsuleFlatLengths: { x: preset.shoulderFlatLength }, capsuleAxisExpansionRules: { x: { mode: "directional", fixedSide: -1 } }, capsuleFlatAlignment: "peer-outward", axes: [{ id: "upper-arm", angle: -90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 22, guideVisible: true, bodyVisible: true },
       { id: "left-elbow", groupId: "left-arm", parentJointId: "left-shoulder", parentAnchor: { type: "capsule-end", role: "outer" }, x: -preset.armSegmentLength, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, axes: [{ id: "lower-arm", angle: 90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 18, guideVisible: true, bodyVisible: true },
       { id: "right-elbow", groupId: "right-arm", parentJointId: "right-shoulder", parentAnchor: { type: "capsule-end", role: "outer" }, x: preset.armSegmentLength, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, axes: [{ id: "lower-arm", angle: -90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 22, guideVisible: true, bodyVisible: true },
       { id: "left-wrist", groupId: "left-arm", parentJointId: "left-elbow", x: -preset.armSegmentLength, y: 0, z: 0, localRotation: 0, radius: preset.wristRadius, axes: [], renderOrder: 18, guideVisible: true, bodyVisible: true },
@@ -47,8 +47,9 @@ export function createDefaultRig(): Rig {
       { id: "right-ankle", groupId: "right-leg", parentJointId: "right-knee", x: 0, y: preset.lowerLegLength, z: 0, localRotation: 0, radius: preset.ankleRadius, axes: [], renderOrder: 16, guideVisible: true, bodyVisible: true },
     ],
     peerGroups: [
-      { id: "shoulder-band", jointIds: ["left-shoulder", "right-shoulder"], virtualCapsule: true, axisExpansionRule: { mode: "centered" } },
+      { id: "shoulder-band", jointIds: ["left-shoulder", "right-shoulder"], virtualCapsule: true, axisExpansionRule: { mode: "centered" }, derivedCapsules: [{ id: "chest-band", offset: { x: 0, y: preset.chestBandOffset, z: preset.chestBandDepth }, negativeDistance: preset.chestBandDistance / 2, positiveDistance: preset.chestBandDistance / 2, radius: preset.chestBandRadius }] },
       { id: "hip-band", jointIds: ["left-hip", "right-hip"], centerJointId: "pelvis-pivot", virtualCapsule: true, axisExpansionRule: { mode: "centered" } },
+      ...createLimbCapsuleGroups(),
     ],
     artShapes: [{ id: "head-base", kind: "sphere", vertices: [{ id: "center", source: "joint-center", jointId: "head", offsetX: 0, offsetY: 0 }], radius: 60, groupId: "head", layerOrder: 31, compositeMode: "paint", compositeGroupId: "composite-head-base" }],
     faces: [
@@ -125,6 +126,21 @@ export function createDefaultRig(): Rig {
   rig.bodyViewProfiles = createNeutralBodyViewProfiles(rig.joints);
   return rig;
 }
+
+/**
+ * Limb spans are parent-child virtual capsules. They initially use the
+ * existing camera-facing tube surface (`joints` display), while their shared
+ * relationship and fixed origin are available to every editor feature.
+ */
+function createLimbCapsuleGroups(): Rig["peerGroups"] {
+  return (["left", "right"] as const).flatMap((side) => [
+    { id: `${side}-upper-arm-capsule`, jointIds: [`${side}-shoulder`, `${side}-elbow`], relationship: "parent-child" as const, originJointId: `${side}-shoulder`, sourceFaceId: `${side}-upper-arm`, virtualCapsule: true, virtualCapsuleDisplay: "joints" as const, interactionMode: "capsule" as const },
+    { id: `${side}-lower-arm-capsule`, jointIds: [`${side}-elbow`, `${side}-wrist`], relationship: "parent-child" as const, originJointId: `${side}-elbow`, sourceFaceId: `${side}-lower-arm`, virtualCapsule: true, virtualCapsuleDisplay: "joints" as const, interactionMode: "capsule" as const },
+    { id: `${side}-upper-leg-capsule`, jointIds: [`${side}-hip`, `${side}-knee`], relationship: "parent-child" as const, originJointId: `${side}-hip`, sourceFaceId: `${side}-upper-leg`, virtualCapsule: true, virtualCapsuleDisplay: "joints" as const, interactionMode: "capsule" as const },
+    { id: `${side}-lower-leg-capsule`, jointIds: [`${side}-knee`, `${side}-ankle`], relationship: "parent-child" as const, originJointId: `${side}-knee`, sourceFaceId: `${side}-lower-leg`, virtualCapsule: true, virtualCapsuleDisplay: "joints" as const, interactionMode: "capsule" as const },
+  ]);
+}
+
 
 function createArmFaces(
   side: "left" | "right",

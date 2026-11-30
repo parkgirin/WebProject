@@ -82,9 +82,7 @@ export function renderInspector(
   const hasJointColorOverride = joint?.color !== undefined;
   const faceRotation = state.getFaceRotationAngle(viewState.selectedFaceId);
   const jointWorld = joint ? getJointWorldTransform(state.rig, joint.id) : null;
-  const groupOrder = (groupId: string | undefined) => (
-    groupId ? state.rig.groups.find((group) => group.id === groupId)?.order ?? 0 : 0
-  );
+  const groupOrder = (_groupId: string | undefined) => 0;
   const elementLayers = state.rig.elementLayers ?? { joints: true, axes: true, faces: true, shapes: true };
   const jointLayerOrder = joint?.renderOrder ?? 0;
   const jointFinalOrder = joint ? groupOrder(joint.groupId) + jointLayerOrder : 0;
@@ -98,25 +96,31 @@ export function renderInspector(
     const order = groupOrder(shape.groupId) + shape.layerOrder;
     return order < shapeFinalOrder || order === shapeFinalOrder && shape.id.localeCompare(selectedShape.id) < 0;
   }) : false;
-  const selectedTargetType = selectedShape ? "shape" : viewState.selectedTarget;
-  const selectedTargetName = selectedShape?.id ?? (viewState.selectedTarget === "joint"
-    ? joint?.id ?? "선택 없음"
-    : selectedFace.id);
   const relations = joint ? [
     ...(joint.parentJointId ? [{ label: `부모 ${joint.parentJointId}`, movingId: joint.id, anchorId: joint.parentJointId }] : []),
     ...state.rig.joints.filter((candidate) => candidate.parentJointId === joint.id)
       .map((child) => ({ label: `자식 ${child.id}`, movingId: child.id, anchorId: joint.id })),
   ] : [];
-  const relatedPeerGroups = joint ? state.rig.peerGroups.filter((group) => group.jointIds.length === 2
+  const selectedDerivedCapsule = state.rig.peerGroups.flatMap((group) => (group.derivedCapsules ?? [])
+    .map((section) => ({ group, section })))
+    .find(({ section }) => section.id === viewState.selectedDerivedCapsuleId);
+  const selectedPeerCapsule = viewState.selectedPeerGroupId
+    ? state.rig.peerGroups.find((group) => group.id === viewState.selectedPeerGroupId && group.virtualCapsule)
+    : undefined;
+  const relatedPeerGroups = !selectedDerivedCapsule && !selectedPeerCapsule && joint ? state.rig.peerGroups.filter((group) => group.jointIds.length === 2
     && group.jointIds.includes(joint.id)) : [];
+  const selectedTargetType = selectedShape ? "shape" : selectedPeerCapsule ? "capsule" : viewState.selectedTarget;
+  const selectedTargetName = selectedShape?.id ?? (viewState.selectedTarget === "joint"
+    ? selectedDerivedCapsule ? `${selectedDerivedCapsule.section.id} (가상 캡슐)` : selectedPeerCapsule?.id ?? joint?.id ?? "선택 없음"
+    : selectedFace.id);
 
   const targetSummary = `
     <div class="selection-target-summary is-${selectedTargetType}">
-      <span class="target-kind is-${selectedTargetType}">${selectedTargetType === "joint" ? "관절" : selectedTargetType === "face" ? "면" : "도형"}</span>
+      <span class="target-kind is-${selectedTargetType}">${selectedDerivedCapsule || selectedPeerCapsule ? "가상 캡슐" : selectedTargetType === "joint" ? "관절" : selectedTargetType === "face" ? "면" : "도형"}</span>
       <div><small>현재 편집 대상</small><strong>${escapeHtml(selectedTargetName)}</strong></div>
     </div>`;
 
-  const jointMarkup = joint ? `
+  const jointMarkup = joint && !selectedPeerCapsule ? `
     <h2>관절 속성</h2>
     <div class="property-group">
       <span class="eyebrow">선택 관절</span>
@@ -150,12 +154,17 @@ export function renderInspector(
     ${relatedPeerGroups.map((group) => {
       const distance = state.getPeerGroupDistance(group.id)!;
       const distanceRangeMax = Math.max(300, Math.ceil(distance * 2 / 10) * 10);
+      const chestBand = group.derivedCapsules?.find((section) => section.id === "chest-band");
       return `
       <div class="joint-distance-section">
-        <strong>${escapeHtml(group.id)} ${group.virtualCapsule ? "가상 캡슐" : "동등 관계"}</strong>
+        <strong>${escapeHtml(group.id)} ${group.relationship === "parent-child" ? "원점 고정 가상 캡슐" : group.virtualCapsule ? "가상 캡슐" : "동등 관계"}</strong>
         <label class="face-override-toggle"><input type="checkbox" data-peer-capsule="${escapeHtml(group.id)}"${group.virtualCapsule ? " checked" : ""} />두 관절을 가상 캡슐로 표시</label>
         <label class="field-label"><span>축 확장 기준</span><select data-peer-axis-expansion="${escapeHtml(group.id)}"><option value="centered"${(group.axisExpansionRule?.mode ?? "centered") === "centered" ? " selected" : ""}>중심에서 동등 확장</option><option value="directional"${group.axisExpansionRule?.mode === "directional" ? " selected" : ""}>첫 관절 고정·단방향</option></select></label>
-        <label class="joint-distance-field"><span>${group.virtualCapsule ? "캡슐 길이" : "관절 중심 간격"}<small>${group.axisExpansionRule?.mode === "directional" ? "첫 관절 고정 · 둘째 관절 이동" : "양 끝 중심 간격 · 중점 기준 대칭 이동"}</small></span><input type="number" min="0" step="any" value="${distance.toFixed(2)}" data-peer-distance="${escapeHtml(group.id)}" aria-label="${escapeHtml(group.id)} 동등 관절 중심 간격" /></label>
+        ${group.virtualCapsule ? `<label class="field-label"><span>편집 가이드 표시</span><select data-peer-capsule-display="${escapeHtml(group.id)}"><option value="capsule"${group.virtualCapsuleDisplay !== "joints" ? " selected" : ""}>하나의 캡슐</option><option value="joints"${group.virtualCapsuleDisplay === "joints" ? " selected" : ""}>양끝 관절</option></select></label>` : ""}
+        ${group.virtualCapsule ? `<label class="face-override-toggle"><input type="checkbox" data-peer-tube-visible="${escapeHtml(group.id)}"${group.tubeVisible === false ? "" : " checked"} />연결 튜브 출력</label><label class="face-override-toggle"><input type="checkbox" data-peer-member-selectable="${escapeHtml(group.id)}"${group.memberJointsSelectable === false ? "" : " checked"} />개별 관절 선택</label>` : ""}
+        ${group.virtualCapsule ? `<label class="field-label"><span>직접 조작 단위</span><select data-peer-interaction-mode="${escapeHtml(group.id)}"><option value="capsule"${group.interactionMode !== "joints" ? " selected" : ""}>캡슐 단위</option><option value="joints"${group.interactionMode === "joints" ? " selected" : ""}>개별 관절</option></select></label>` : ""}
+        <label class="field-label"><span>축 확장 기준</span><select data-peer-axis-expansion="${escapeHtml(group.id)}"><option value="centered"${(group.axisExpansionRule?.mode ?? "centered") === "centered" ? " selected" : ""}>중심에서 동등 확장</option><option value="directional"${group.axisExpansionRule?.mode === "directional" ? " selected" : ""}>첫 관절 고정·단방향</option></select></label>
+        <label class="joint-distance-field"><span>${group.virtualCapsule ? "캡슐 길이" : "관절 중심 간격"}<small>${group.relationship === "parent-child" || group.axisExpansionRule?.mode === "directional" ? "양 끝 중심 간격 · 원점 관절 고정" : "양 끝 중심 간격 · 중점 기준 대칭 이동"}</small></span><input type="number" min="0" step="any" value="${distance.toFixed(2)}" data-peer-distance="${escapeHtml(group.id)}" aria-label="${escapeHtml(group.id)} ${group.relationship === "parent-child" ? "원점 고정 캡슐 길이" : "동등 관절 중심 간격"}" /></label>
         <input class="peer-distance-range" type="range" min="0" max="${distanceRangeMax}" step="1" value="${distance.toFixed(2)}" data-peer-distance-range="${escapeHtml(group.id)}" aria-label="${escapeHtml(group.id)} 캡슐 길이 슬라이더" />
         <div class="peer-distance-actions" aria-label="${escapeHtml(group.id)} 간격 빠른 조정">
           <button type="button" data-peer-distance-step="-10" data-peer-group="${escapeHtml(group.id)}">−10</button>
@@ -163,6 +172,7 @@ export function renderInspector(
           <button type="button" data-peer-distance-step="1" data-peer-group="${escapeHtml(group.id)}">+1</button>
           <button type="button" data-peer-distance-step="10" data-peer-group="${escapeHtml(group.id)}">+10</button>
         </div>
+        ${chestBand ? `<div class="numeric-field-grid"><label><span>가슴 폭</span><input type="number" min="0" step="1" value="${(chestBand.negativeDistance + chestBand.positiveDistance).toFixed(1)}" data-chest-band="width" data-peer-group="${escapeHtml(group.id)}" /></label><label><span>가슴 구 반지름</span><input type="number" min="1" step="1" value="${chestBand.radius}" data-chest-band="radius" data-peer-group="${escapeHtml(group.id)}" /></label><label><span>어깨→가슴 간격</span><input type="number" step="1" value="${chestBand.offset.y}" data-chest-band="gap" data-peer-group="${escapeHtml(group.id)}" /></label></div><input class="peer-distance-range" type="range" min="-120" max="160" step="1" value="${chestBand.offset.y}" data-chest-band="gap" data-peer-group="${escapeHtml(group.id)}" aria-label="어깨에서 가슴까지 간격" />` : ""}
       </div>`;
     }).join("")}
     ${relations.length ? `
@@ -244,12 +254,7 @@ export function renderInspector(
             ? "이 축은 허리 축 끝점에서 고관절 원으로 이어지는 외측 접점을 자동 추적합니다."
             : `이 축은 부모 관절${selectedAxis.alignment.includes("peer") ? "과 동등 관절 중심의" : ""} 연결선과 항상 ${selectedAxis.alignment.includes("perpendicular") ? "직교" : "평행"}하도록 자동 계산됩니다.`
           : "연결 축은 관절 연결선과 직교합니다. 회전은 위의 관절 3D 회전(X/Y/Z)으로 조절합니다."}</p>` : ""}
-    </div>` : `
-      <h2>관절 속성</h2>
-      <div class="empty-state">
-        <strong>관절을 선택하세요</strong>
-        <p>Shift+클릭이나 빈 공간 드래그로 여러 관절을 선택할 수 있습니다. 축선을 회전하면 연결된 하위 트리가 함께 움직입니다.</p>
-      </div>`;
+    </div>` : "";
 
   const torsoExpansionMarkup = selectedFace.proceduralSurface === "torso" && selectedFace.torsoExpansion
     && selectedFace.torsoExpansion.widthAxis && selectedFace.torsoExpansion.lengthAxis ? `
@@ -272,7 +277,7 @@ export function renderInspector(
       <span class="eyebrow">선택 면</span>
       <strong class="selection-name">${escapeHtml(selectedFace.id)}</strong>
       <div class="selection-order-summary">
-        <span>그룹 ${groupOrder(selectedFace.groupId)}</span>
+        <span>면 레이어</span>
         <span>+</span>
         <span>면 ${faceLayerOrder}</span>
         <strong>= 최종 ${faceFinalOrder}</strong>
@@ -328,15 +333,57 @@ export function renderInspector(
       <button type="button" data-delete-shape>선택 도형${selectedShapeIds.length > 1 ? ` ${selectedShapeIds.length}개` : ""} 삭제</button>
     </section>` : "";
 
+  const derivedCapsuleMarkup = selectedDerivedCapsule ? `
+    <section class="property-group derived-capsule-properties">
+      <span class="eyebrow">선택 가상 캡슐</span>
+      <strong class="selection-name">${escapeHtml(selectedDerivedCapsule.section.id)}</strong>
+      <p class="hint">기준: ${escapeHtml(selectedDerivedCapsule.section.parentSectionId ?? selectedDerivedCapsule.group.id)} · ${selectedDerivedCapsule.section.tubeVisible === false ? "양끝 구만 출력" : "양끝 구와 연결 튜브 출력"}</p>
+      <div class="numeric-field-grid">
+        <label><span>구 반지름</span><input type="number" min="1" step="1" value="${selectedDerivedCapsule.section.radius}" data-derived-section="radius" data-peer-group="${escapeHtml(selectedDerivedCapsule.group.id)}" data-derived-capsule="${escapeHtml(selectedDerivedCapsule.section.id)}" /></label>
+        <label><span>가로 간격</span><input type="number" min="0" step="1" value="${(selectedDerivedCapsule.section.negativeDistance + selectedDerivedCapsule.section.positiveDistance).toFixed(1)}" data-derived-section="width" data-peer-group="${escapeHtml(selectedDerivedCapsule.group.id)}" data-derived-capsule="${escapeHtml(selectedDerivedCapsule.section.id)}" /></label>
+        <label><span>부모 기준 Y</span><input type="number" step="1" value="${selectedDerivedCapsule.section.offset.y}" data-derived-section="offset-y" data-peer-group="${escapeHtml(selectedDerivedCapsule.group.id)}" data-derived-capsule="${escapeHtml(selectedDerivedCapsule.section.id)}" /></label>
+      </div>
+      <label class="face-override-toggle"><input type="checkbox" data-derived-section="tube-visible" data-peer-group="${escapeHtml(selectedDerivedCapsule.group.id)}" data-derived-capsule="${escapeHtml(selectedDerivedCapsule.section.id)}"${selectedDerivedCapsule.section.tubeVisible === false ? "" : " checked"} />연결 튜브 출력</label>
+      <label class="face-override-toggle"><input type="checkbox" data-derived-section="selection-enabled" data-peer-group="${escapeHtml(selectedDerivedCapsule.group.id)}" data-derived-capsule="${escapeHtml(selectedDerivedCapsule.section.id)}"${selectedDerivedCapsule.section.selectionEnabled === false ? "" : " checked"} />캡슐 선택 허용</label>
+    </section>` : "";
+  const peerCapsuleMarkup = selectedPeerCapsule ? (() => {
+    const distance = state.getPeerGroupDistance(selectedPeerCapsule.id) ?? 0;
+    const rangeMax = Math.max(300, Math.ceil(distance * 2 / 10) * 10);
+    return `
+    <section class="property-group peer-capsule-properties">
+      <span class="eyebrow">선택 가상 캡슐</span>
+      <strong class="selection-name">${escapeHtml(selectedPeerCapsule.id)}</strong>
+      <p class="hint">관절 가이드와 별개인 구조·출력 단위입니다. 양끝 관절의 위치·축·반지름은 관절을 직접 선택해 편집합니다.</p>
+      <label class="face-override-toggle"><input type="checkbox" data-peer-capsule="${escapeHtml(selectedPeerCapsule.id)}" checked />가상 캡슐 사용</label>
+      <label class="field-label"><span>편집 가이드 표시</span><select data-peer-capsule-display="${escapeHtml(selectedPeerCapsule.id)}"><option value="capsule"${selectedPeerCapsule.virtualCapsuleDisplay !== "joints" ? " selected" : ""}>하나의 캡슐</option><option value="joints"${selectedPeerCapsule.virtualCapsuleDisplay === "joints" ? " selected" : ""}>양끝 관절</option></select></label>
+      <label class="face-override-toggle"><input type="checkbox" data-peer-tube-visible="${escapeHtml(selectedPeerCapsule.id)}"${selectedPeerCapsule.tubeVisible === false ? "" : " checked"} />연결 튜브 출력</label>
+      <label class="face-override-toggle"><input type="checkbox" data-peer-member-selectable="${escapeHtml(selectedPeerCapsule.id)}"${selectedPeerCapsule.memberJointsSelectable === false ? "" : " checked"} />개별 관절 선택</label>
+      <label class="field-label"><span>직접 조작 단위</span><select data-peer-interaction-mode="${escapeHtml(selectedPeerCapsule.id)}"><option value="capsule"${selectedPeerCapsule.interactionMode !== "joints" ? " selected" : ""}>캡슐 단위</option><option value="joints"${selectedPeerCapsule.interactionMode === "joints" ? " selected" : ""}>개별 관절</option></select></label>
+      <label class="joint-distance-field"><span>캡슐 길이<small>${selectedPeerCapsule.relationship === "parent-child" ? "양 끝 중심 간격 · 원점 관절 고정" : "양 끝 중심 간격 · 중점 기준 대칭 이동"}</small></span><input type="number" min="0" step="any" value="${distance.toFixed(2)}" data-peer-distance="${escapeHtml(selectedPeerCapsule.id)}" aria-label="${escapeHtml(selectedPeerCapsule.id)} 캡슐 길이" /></label>
+      <input class="peer-distance-range" type="range" min="0" max="${rangeMax}" step="1" value="${distance.toFixed(2)}" data-peer-distance-range="${escapeHtml(selectedPeerCapsule.id)}" aria-label="${escapeHtml(selectedPeerCapsule.id)} 캡슐 길이 슬라이더" />
+      <div class="peer-distance-actions" aria-label="${escapeHtml(selectedPeerCapsule.id)} 간격 빠른 조정">
+        <button type="button" data-peer-distance-step="-10" data-peer-group="${escapeHtml(selectedPeerCapsule.id)}">−10</button>
+        <button type="button" data-peer-distance-step="-1" data-peer-group="${escapeHtml(selectedPeerCapsule.id)}">−1</button>
+        <button type="button" data-peer-distance-step="1" data-peer-group="${escapeHtml(selectedPeerCapsule.id)}">+1</button>
+        <button type="button" data-peer-distance-step="10" data-peer-group="${escapeHtml(selectedPeerCapsule.id)}">+10</button>
+      </div>
+    </section>`;
+  })() : "";
+  const jointSelectionMarkup = selectedPeerCapsule ? "" : jointMarkup || `<h2>관절 속성</h2>
+      <div class="empty-state"><strong>관절을 선택하세요</strong>
+      <p>Shift+클릭이나 빈 공간 드래그로 여러 관절을 선택할 수 있습니다. 축선을 회전하면 연결된 하위 트리가 함께 움직입니다.</p></div>`;
+
   const selectionPanel = `
     ${targetSummary}
     ${shapeMarkup}
+    ${derivedCapsuleMarkup}
+    ${peerCapsuleMarkup}
     ${renderPoseNavigator(state, selection, viewState)}
     <label class="face-override-toggle"><input type="checkbox" data-move-selected-individually${viewState.moveSelectedIndividually ? " checked" : ""} />선택 관절만 이동</label>
     <p class="hint">목·허리처럼 부모 관절을 옮겨도 자식 관절은 현재 위치에 남깁니다. 한 관절만 선택했을 때 적용됩니다.</p>
     <label class="face-override-toggle"><input type="checkbox" data-edit-body-proportions${viewState.editBodyProportions ? " checked" : ""} />체형 길이 편집</label>
     <p class="hint">일반 관절 드래그는 연결 거리를 유지합니다. Alt(Option)를 누르거나 이 옵션을 켜면 관절 사이 길이를 변경합니다.</p>
-    ${viewState.selectedTarget === "joint" ? jointMarkup : faceMarkup}`;
+    ${viewState.selectedTarget === "joint" ? jointSelectionMarkup : faceMarkup}`;
 
   const stackEntries = [
     ...state.rig.joints
@@ -370,7 +417,6 @@ export function renderInspector(
         id: joint.id,
         active: viewState.selectedTarget === "joint",
         groupOptions: renderGroupOptions(state, joint.groupId),
-        groupOrder: groupOrder(joint.groupId),
         layerOrder: jointLayerOrder,
         finalOrder: jointFinalOrder,
       }) : ""}
@@ -379,7 +425,6 @@ export function renderInspector(
         id: selectedFace.id,
         active: viewState.selectedTarget === "face",
         groupOptions: renderGroupOptions(state, selectedFace.groupId),
-        groupOrder: groupOrder(selectedFace.groupId),
         layerOrder: faceLayerOrder,
         finalOrder: faceFinalOrder,
       })}
@@ -388,7 +433,6 @@ export function renderInspector(
         id: selectedShape.id,
         active: true,
         groupOptions: renderGroupOptions(state, selectedShape.groupId),
-        groupOrder: groupOrder(selectedShape.groupId),
         layerOrder: shapeLayerOrder,
         finalOrder: shapeFinalOrder,
       }) : ""}
@@ -428,17 +472,14 @@ export function renderInspector(
       </div>
       ${state.rig.groups.length > 0 ? `
         <div class="group-visibility-list">
-          ${[...state.rig.groups].sort((a, b) => b.order - a.order || b.id.localeCompare(a.id)).map((group) => `
+          ${[...state.rig.groups].map((group) => `
             <div class="group-order-row">
               <label><input type="checkbox" data-layer-group-visible="${escapeHtml(group.id)}"${group.visible ? " checked" : ""} />${escapeHtml(group.name)}</label>
-              <input type="number" min="-999" max="999" step="any" value="${group.order}" data-layer-group-order="${escapeHtml(group.id)}" aria-label="${escapeHtml(group.name)} 그룹 렌더 순서" />
-              <button type="button" data-move-group-back="${escapeHtml(group.id)}" aria-label="${escapeHtml(group.name)} 그룹 뒤로" title="뒤로 한 단계 · Shift: 맨 뒤">←</button>
-              <button type="button" data-move-group-forward="${escapeHtml(group.id)}" aria-label="${escapeHtml(group.name)} 그룹 앞으로" title="앞으로 한 단계 · Shift: 맨 앞">→</button>
               <button type="button" data-select-layer-group="${escapeHtml(group.id)}">선택</button>
             </div>
           `).join("")}
         </div>` : `<p class="hint">그룹을 추가하면 여러 관절과 면의 표시를 함께 전환할 수 있습니다.</p>`}
-      <p class="hint">그룹 화살표는 한 단계씩 이동하며 Shift를 누르면 맨 앞이나 뒤로 이동합니다. 그룹 순서와 관절·면의 레이어 값을 합산하므로, 그룹 순서가 앞이어도 개별 레이어 값에 따라 항목이 겹칠 수 있습니다.</p>
+      <p class="hint">그룹은 요소를 함께 표시·숨기는 분류입니다. 겹침은 카메라 깊이를 우선하고, 같은 깊이에서만 각 요소의 레이어 값으로 정합니다.</p>
     </div>`;
 
   const colorPanel = `
@@ -692,6 +733,57 @@ export function renderInspector(
       state.setPeerGroupDistance(groupId, input.valueAsNumber);
     });
   });
+  element.querySelectorAll<HTMLInputElement>("[data-chest-band]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const group = state.rig.peerGroups.find((candidate) => candidate.id === input.dataset.peerGroup);
+      const chest = group?.derivedCapsules?.find((section) => section.id === "chest-band");
+      if (!group || !chest || !Number.isFinite(input.valueAsNumber)) return;
+      if (input.dataset.chestBand === "width") state.setDerivedCapsuleSection(group.id, chest.id, {
+        negativeDistance: Math.max(0, input.valueAsNumber) / 2,
+        positiveDistance: Math.max(0, input.valueAsNumber) / 2,
+      });
+      if (input.dataset.chestBand === "radius") state.setDerivedCapsuleSection(group.id, chest.id, { radius: input.valueAsNumber });
+      if (input.dataset.chestBand === "gap") state.setDerivedCapsuleSection(group.id, chest.id, {
+        offset: { ...chest.offset, y: input.valueAsNumber },
+      });
+    });
+  });
+  element.querySelectorAll<HTMLInputElement>("[data-peer-tube-visible]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const groupId = input.dataset.peerTubeVisible;
+      if (groupId) state.setPeerGroupTubeVisible(groupId, input.checked);
+    });
+  });
+  element.querySelectorAll<HTMLInputElement>("[data-peer-member-selectable]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const groupId = input.dataset.peerMemberSelectable;
+      if (groupId) state.setPeerGroupMemberJointsSelectable(groupId, input.checked);
+    });
+  });
+  element.querySelectorAll<HTMLInputElement>("[data-derived-section]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const group = state.rig.peerGroups.find((candidate) => candidate.id === input.dataset.peerGroup);
+      const section = group?.derivedCapsules?.find((candidate) => candidate.id === input.dataset.derivedCapsule);
+      if (!group || !section) return;
+      if (input.dataset.derivedSection === "tube-visible") {
+        state.setDerivedCapsuleSection(group.id, section.id, { tubeVisible: input.checked });
+        return;
+      }
+      if (input.dataset.derivedSection === "selection-enabled") {
+        state.setDerivedCapsuleSection(group.id, section.id, { selectionEnabled: input.checked });
+        return;
+      }
+      if (!Number.isFinite(input.valueAsNumber)) return;
+      if (input.dataset.derivedSection === "radius") state.setDerivedCapsuleSection(group.id, section.id, { radius: input.valueAsNumber });
+      if (input.dataset.derivedSection === "width") state.setDerivedCapsuleSection(group.id, section.id, {
+        negativeDistance: Math.max(0, input.valueAsNumber) / 2,
+        positiveDistance: Math.max(0, input.valueAsNumber) / 2,
+      });
+      if (input.dataset.derivedSection === "offset-y") state.setDerivedCapsuleSection(group.id, section.id, {
+        offset: { ...section.offset, y: input.valueAsNumber },
+      });
+    });
+  });
   element.querySelectorAll<HTMLInputElement>("[data-peer-distance-range]").forEach((input) => {
     let editing = false;
     const applyDistance = (finish: boolean) => {
@@ -728,6 +820,18 @@ export function renderInspector(
       if (groupId && (input.value === "centered" || input.value === "directional")) {
         state.setAxisExpansionRule({ kind: "peer-axis", peerGroupId: groupId }, input.value);
       }
+    });
+  });
+  element.querySelectorAll<HTMLSelectElement>("[data-peer-capsule-display]").forEach((select) => {
+    select.addEventListener("change", () => {
+      const groupId = select.dataset.peerCapsuleDisplay;
+      if (groupId) state.setPeerGroupVirtualCapsuleDisplay(groupId, select.value === "joints" ? "joints" : "capsule");
+    });
+  });
+  element.querySelectorAll<HTMLSelectElement>("[data-peer-interaction-mode]").forEach((select) => {
+    select.addEventListener("change", () => {
+      const groupId = select.dataset.peerInteractionMode;
+      if (groupId) state.setPeerGroupInteractionMode(groupId, select.value === "joints" ? "joints" : "capsule");
     });
   });
   element.querySelectorAll<HTMLButtonElement>("[data-peer-distance-step]").forEach((button) => {
@@ -1017,20 +1121,19 @@ interface LayerEditorRowOptions {
   id: string;
   active: boolean;
   groupOptions: string;
-  groupOrder: number;
   layerOrder: number;
   finalOrder: number;
 }
 
 function renderLayerEditorRow(options: LayerEditorRowOptions): string {
-  const { type, id, active, groupOptions, groupOrder, layerOrder, finalOrder } = options;
+  const { type, id, active, groupOptions, layerOrder, finalOrder } = options;
   const label = type === "joint" ? "관절" : type === "face" ? "면" : "도형";
   return `
     <div class="layer-editor-row${active ? " is-active-target" : ""}">
       <div class="layer-editor-heading"><span class="target-kind is-${type}">${label}</span><strong>${escapeHtml(id)}</strong>${active ? "<em>현재 선택</em>" : ""}</div>
       <select aria-label="선택 ${label} 그룹" data-${type}-group>${groupOptions}</select>
       <label>레이어 <input type="number" min="-999" max="999" step="1" value="${layerOrder}" data-${type}-layer /></label>
-      <div class="layer-order-equation"><span>그룹 ${groupOrder}</span><b>+</b><span>${label} ${layerOrder}</span><strong>= 최종 ${finalOrder}</strong></div>
+      <div class="layer-order-equation"><span>${label} 레이어 ${layerOrder}</span><strong>동일 깊이 우선순위 ${finalOrder}</strong></div>
       <div class="layer-item-actions">${renderLayerStepButtons(type)}</div>
     </div>`;
 }

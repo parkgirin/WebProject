@@ -42,10 +42,10 @@ test("dragging a selected joint capsule handle changes its flat length", () => {
       }, preventDefault: () => {},
     });
     harness.windowEvents.get("pointermove")!({ clientX: 345, clientY: 320 });
-    assert.equal(state.getJoint("waist").capsuleFlatLengths?.x, 90);
+    assert.equal(state.getJoint("waist").capsuleFlatLengths?.x, 96);
     harness.windowEvents.get("pointerup")!({ type: "pointerup" });
     state.undo();
-    assert.equal(state.getJoint("waist").capsuleFlatLengths?.x, 60);
+    assert.equal(state.getJoint("waist").capsuleFlatLengths?.x, 64);
   } finally { harness.destroy(); }
 });
 
@@ -54,7 +54,7 @@ test("dragging a selected virtual capsule handle changes peer distance symmetric
   const harness = createHarness(state);
   try {
     harness.hostEvents.get("pointerdown")!({
-      button: 0, clientX: 240, clientY: 224,
+      button: 0, clientX: 268, clientY: 224,
       target: {
         dataset: { capsuleKind: "peer", peerGroupId: "shoulder-band" },
         hasAttribute: (name: string) => name === "data-capsule-resize",
@@ -64,6 +64,6 @@ test("dragging a selected virtual capsule handle changes peer distance symmetric
     assert.equal(state.getPeerGroupDistance("shoulder-band"), 180);
     harness.windowEvents.get("pointerup")!({ type: "pointerup" });
     state.undo();
-    assert.equal(state.getPeerGroupDistance("shoulder-band"), 120);
+    assert.equal(state.getPeerGroupDistance("shoulder-band"), 64);
   } finally { harness.destroy(); }
 });

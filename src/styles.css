@@ -455,6 +455,10 @@ button, input { font: inherit; }
 .torso-rectangle-axis { stroke: currentColor; stroke-width: 1.5; stroke-dasharray: 3 3; }
 .torso-virtual-joint { fill: #fff; stroke: currentColor; stroke-width: 2; }
 .torso-rectangle-guide.is-selected .torso-virtual-joint { fill: #2c8ca2; stroke: #fff; stroke-width: 1.5; }
+.derived-capsule-link { stroke: #8263a8; stroke-width: 1.5; stroke-dasharray: 5 4; pointer-events: none; }
+.derived-capsule-guide { fill: rgba(130, 99, 168, .08); stroke: #8263a8; stroke-width: 2; stroke-dasharray: 6 4; stroke-linejoin: round; cursor: pointer; }
+.derived-capsule-handle { fill: #fff; stroke: #8263a8; stroke-width: 2.5; cursor: pointer; }
+.derived-capsule-handle.is-center { fill: #8263a8; stroke: #fff; }
 .capsule-internal-joint { pointer-events: none; }
 .capsule-internal-sphere { fill: rgba(130, 99, 168, .08); stroke: #8263a8; stroke-width: 1.5; stroke-opacity: .58; stroke-dasharray: 3 3; }
 .capsule-internal-center { fill: #8263a8; fill-opacity: .62; stroke: #fff; stroke-width: 1; }

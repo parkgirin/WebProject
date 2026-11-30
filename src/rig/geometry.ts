@@ -667,6 +667,7 @@ export function getFacePoints(rig: Rig, face: Face): Point[] {
 export function getPeerGroupPivot(rig: Rig, peerGroupId: string): Point {
   const group = rig.peerGroups.find((candidate) => candidate.id === peerGroupId);
   if (!group) throw new Error(`Unknown peer group: ${peerGroupId}`);
+  if (group.relationship === "parent-child" && group.originJointId) return getJointWorldPoint(rig, group.originJointId);
   if (group.centerJointId) return getJointWorldPoint(rig, group.centerJointId);
   return getPeerGroupCentroid(rig, peerGroupId);
 }

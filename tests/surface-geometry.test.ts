@@ -4,6 +4,8 @@ import {
   boundsOverlap,
   polygonDepthAt,
   sphereDepthAt,
+  renderPrimitiveOf,
+  vectorGraphicElementOf,
   surfaceDepthAt,
   surfaceDepthRange,
   tubeCoordinatesAt,
@@ -51,6 +53,10 @@ test("sphere surface depth follows its projected front hemisphere", () => {
   assert.equal(sphereDepthAt(sphere, { x: 15, y: 20 }), 7);
   assert.equal(sphereDepthAt(sphere, { x: 16, y: 20 }), null);
   assert.deepEqual(surfaceDepthRange(sphere), { min: 2, max: 12 });
+  assert.equal(renderPrimitiveOf(sphere), "point");
+  assert.deepEqual(vectorGraphicElementOf(sphere), {
+    primitive: "point", anchors: [{ x: 10, y: 20 }], closed: false, fill: true, stroke: true,
+  });
 });
 
 test("tube surface depth is evaluated only inside its projected side", () => {
@@ -62,6 +68,10 @@ test("tube surface depth is evaluated only inside its projected side", () => {
   assert.equal(tubeCoordinatesAt(tube, { x: 5, y: 3 }), null);
   assert.equal(surfaceDepthAt(tube, { x: 5, y: 0 }), center.depth);
   assert.deepEqual(surfaceDepthRange(tube), { min: 0, max: 6 });
+  assert.equal(renderPrimitiveOf(tube), "line");
+  assert.deepEqual(vectorGraphicElementOf(tube), {
+    primitive: "line", anchors: [{ x: 0, y: 0 }, { x: 10, y: 0 }], closed: false, fill: false, stroke: true,
+  });
 });
 
 test("tube depth includes an exposed terminal section beyond the side quad", () => {
@@ -102,6 +112,9 @@ test("multi-joint polygons separate their outer boundary from depth patches", ()
   assert.equal(polygonDepthAt(polygon, { x: 9, y: 2 }), 3);
   assert.equal(polygonDepthAt(polygon, { x: 11, y: 9 }), null);
   assert.deepEqual(surfaceDepthRange(polygon), { min: 3, max: 5 });
+  assert.equal(renderPrimitiveOf(polygon), "face");
+  assert.equal(vectorGraphicElementOf(polygon).closed, true);
+  assert.equal(vectorGraphicElementOf(polygon).fill, true);
   assert.equal(surfaceDepthAt(polygon, { x: 9, y: 2 }), 3);
 });
 

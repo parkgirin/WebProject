@@ -32,6 +32,9 @@ interface PointerInputOptions {
   duplicateSelectedShapes?: (clickedShapeId: string) => string[];
   setSelection: (selection: EditorSelection) => void;
   setSelectedFace: (faceId: string) => void;
+  getSelectedDerivedCapsuleId?: () => string | null | undefined;
+  setSelectedDerivedCapsule?: (peerGroupId: string, sectionId: string | null) => void;
+  setSelectedPeerGroup?: (peerGroupId: string | null) => void;
   setSelectedShape?: (shapeId: string, vertexId?: string, additive?: boolean) => void;
   setSelectedShapes?: (shapeIds: string[]) => void;
 }
@@ -55,6 +58,8 @@ type Interaction =
   | { type: "rotate-peer"; peerGroupId: string; pivotX: number; pivotY: number; lastAngle: number }
   | { type: "resize-capsule"; kind: "joint" | "peer"; id: string; axis?: "x" | "y" | "z";
       centerX: number; centerY: number; startDistance: number; startLength: number }
+  | { type: "move-derived-capsule"; peerGroupId: string; sectionId: string; mode: "negative" | "positive" | "gap";
+      startX: number; startY: number; axisX: number; axisY: number; negativeDistance: number; positiveDistance: number; offsetY: number }
   | { type: "rotate-selection"; jointIds: string[]; pivotX: number; pivotY: number; lastAngle: number }
   | { type: "pending-shift-shape"; shapeId: string; wasSelected: boolean; startX: number; startY: number; clientX: number; clientY: number }
   | { type: "move-shapes"; shapeIds: string[]; startX: number; startY: number; appliedX: number; appliedY: number; axis: "x" | "y" | null; constrained: boolean }
@@ -245,6 +250,9 @@ export function enablePointerInput(
     const vertexId = target.dataset.vertexId;
     const afterVertexId = target.dataset.afterVertexId;
     const peerGroupId = target.dataset.peerGroupId;
+    const derivedHandle = target.dataset.derivedHandle as "negative" | "positive" | "gap" | undefined;
+    const derivedAxisX = Number(target.dataset.derivedAxisX);
+    const derivedAxisY = Number(target.dataset.derivedAxisY);
     interactionDepth = jointId ? options.state.getJoint(jointId).z ?? 0
       : peerGroupId
         ? getPeerDepth(options.state.rig, peerGroupId)
@@ -474,15 +482,56 @@ export function enablePointerInput(
         startJointMove(jointId, jointIds, screenPoint, shouldConstrainJointDistance(event.altKey), event.shiftKey);
         options.state.beginHistoryTransaction();
       }
+    } else if (target.hasAttribute("data-derived-capsule-handle") && peerGroupId && derivedHandle && !options.getPaintColor()) {
+      const sectionId = target.dataset.derivedCapsule;
+      const group = options.state.rig.peerGroups.find((candidate) => candidate.id === peerGroupId);
+      const section = group?.derivedCapsules?.find((candidate) => candidate.id === sectionId);
+      if (!section || !sectionId) return;
+      const direction = derivedHandle === "positive" ? 1 : -1;
+      const axisX = derivedHandle === "gap" ? 0 : (Number.isFinite(derivedAxisX) ? derivedAxisX * direction : direction);
+      const axisY = derivedHandle === "gap" ? 0 : (Number.isFinite(derivedAxisY) ? derivedAxisY * direction : 0);
+      interaction = {
+        type: "move-derived-capsule", peerGroupId, sectionId, mode: derivedHandle,
+        startX: screenPoint.x, startY: screenPoint.y, axisX, axisY,
+        negativeDistance: section.negativeDistance, positiveDistance: section.positiveDistance, offsetY: section.offset.y,
+      };
+      options.state.beginHistoryTransaction();
+    } else if (target.hasAttribute("data-derived-capsule") && peerGroupId && !options.getPaintColor()) {
+      const group = options.state.rig.peerGroups.find((candidate) => candidate.id === peerGroupId);
+      if (group) {
+        const sectionId = target.dataset.derivedCapsule;
+        if (sectionId && options.getSelectedDerivedCapsuleId?.() === sectionId) {
+          options.setSelection({ jointId: null, axisId: null, jointIds: [] });
+          options.setSelectedDerivedCapsule?.(group.id, null);
+          return;
+        }
+        // Render-only sections have their own selection identity. Do not
+        // select the owner band, which would incorrectly expose its controls.
+        options.setSelection({ jointId: null, axisId: null, jointIds: [] });
+        if (sectionId) options.setSelectedDerivedCapsule?.(group.id, sectionId);
+      }
     } else if (target.hasAttribute("data-peer-capsule") && peerGroupId && !options.getPaintColor()) {
       const group = options.state.rig.peerGroups.find((candidate) => candidate.id === peerGroupId);
       if (group) {
+        if (group.interactionMode === "joints") {
+          const jointId = group.jointIds.reduce((closest, candidateId) => {
+            const candidate = options.state.getJoint(candidateId);
+            const candidatePoint = projectPoint(options.state.rig, getJointWorldTransform(options.state.rig, candidateId), candidate.z);
+            const closestJoint = options.state.getJoint(closest);
+            const closestPoint = projectPoint(options.state.rig, getJointWorldTransform(options.state.rig, closest), closestJoint.z);
+            return Math.hypot(candidatePoint.x - screenPoint.x, candidatePoint.y - screenPoint.y) < Math.hypot(closestPoint.x - screenPoint.x, closestPoint.y - screenPoint.y)
+              ? candidateId : closest;
+          }, group.jointIds[0]);
+          options.setSelection({ jointId, axisId: options.state.getJoint(jointId).axes[0]?.id ?? null, jointIds: [jointId] });
+          return;
+        }
         const jointId = group.jointIds.at(-1) ?? null;
         options.setSelection({
           jointId,
           axisId: jointId ? options.state.getJoint(jointId).axes[0]?.id ?? null : null,
           jointIds: [...group.jointIds],
         });
+        options.setSelectedPeerGroup?.(group.id);
       }
     } else if (faceId && options.getPaintColor()) {
       options.setSelectedFace(faceId);
@@ -580,6 +629,29 @@ export function enablePointerInput(
       const length = interaction.startLength * distance / interaction.startDistance;
       if (interaction.kind === "peer") options.state.setPeerGroupDistance(interaction.id, length);
       else if (interaction.axis) options.state.setJointCapsuleFlatLength(interaction.id, interaction.axis, length);
+      return;
+    }
+    if (interaction.type === "move-derived-capsule") {
+      const active = interaction;
+      const deltaX = screenPoint.x - active.startX;
+      const deltaY = screenPoint.y - active.startY;
+      const group = options.state.rig.peerGroups.find((candidate) => candidate.id === active.peerGroupId);
+      const section = group?.derivedCapsules?.find((candidate) => candidate.id === active.sectionId);
+      if (!section) return;
+      if (active.mode === "gap") {
+        options.state.setDerivedCapsuleSection(active.peerGroupId, active.sectionId, {
+          offset: { ...section.offset, y: active.offsetY + deltaY },
+        });
+      } else {
+        const amount = deltaX * active.axisX + deltaY * active.axisY;
+        // Both visible endpoints represent one width control: drag either
+        // outward to expand symmetrically around the chest centre.
+        const halfDistance = Math.max(0, (active.negativeDistance + active.positiveDistance) / 2 + amount);
+        options.state.setDerivedCapsuleSection(active.peerGroupId, active.sectionId, {
+          negativeDistance: halfDistance,
+          positiveDistance: halfDistance,
+        });
+      }
       return;
     }
     if (jointDrag && jointDrag.constrained !== shouldConstrainJointDistance(event.altKey)) {
