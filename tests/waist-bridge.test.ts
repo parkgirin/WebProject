@@ -38,7 +38,7 @@ test("procedural torso surface does not require a waist endpoint bridge", () => 
   assert.doesNotMatch(host.innerHTML, /data-bridge-joint-id="waist"/);
 });
 
-test("hidden elbow joins distinct visible axis endpoints and hidden wrist gets a curved end", () => {
+test("hidden elbow joins distinct visible axis endpoints and hidden wrist keeps its tube end", () => {
   const rig = createDefaultRig();
   const elbow = rig.joints.find((joint) => joint.id === "left-elbow")!;
   elbow.bodyVisible = false;
@@ -50,7 +50,11 @@ test("hidden elbow joins distinct visible axis endpoints and hidden wrist gets a
   assert.ok(elbowBridge);
   assert.match(elbowBridge, /class="body-face-outline"/);
   assert.doesNotMatch(host.innerHTML, /data-bridge-joint-id="left-wrist"/);
-  assert.match(host.innerHTML, /data-tube-section-face-id="left-lower-arm" data-tube-end-curvature/);
+  const lowerArmStart = host.innerHTML.indexOf('data-render-surface="face:left-lower-arm"');
+  const lowerArmEnd = host.innerHTML.indexOf('data-render-surface="', lowerArmStart + 30);
+  const lowerArm = host.innerHTML.slice(lowerArmStart, lowerArmEnd >= 0 ? lowerArmEnd : undefined);
+  assert.match(lowerArm, /data-tube-cap="start"/);
+  assert.match(lowerArm, /data-tube-cap="end"/);
   assert.ok(host.innerHTML.indexOf('data-bridge-joint-id="left-elbow"') < host.innerHTML.indexOf('data-face-id="left-upper-arm"'));
 });
 

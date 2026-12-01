@@ -9,6 +9,7 @@ import {
   surfaceDepthAt,
   surfaceDepthRange,
   tubeCoordinatesAt,
+  tubeCapDepthAt,
   tubeDepthAt,
   tubeEndCapDepthAt,
   type PolygonRenderSurface,
@@ -74,10 +75,17 @@ test("tube surface depth is evaluated only inside its projected side", () => {
   });
 });
 
-test("tube depth includes an exposed terminal section beyond the side quad", () => {
+test("tube depth includes both section surfaces beyond the side quad", () => {
   const terminalTube: TubeRenderSurface = {
     ...tube,
-    bounds: { minX: 0, minY: -2, maxX: 12, maxY: 2 },
+    bounds: { minX: -2, minY: -2, maxX: 12, maxY: 2 },
+    startCap: {
+      center: { x: 0, y: 0 },
+      centerDepth: 2,
+      points: [{ x: -2, y: 0 }, { x: 0, y: -2 }, { x: 2, y: 0 }, { x: 0, y: 2 }],
+      depths: [2, 2, 2, 2],
+      bounds: { minX: -2, minY: -2, maxX: 2, maxY: 2 },
+    },
     endCap: {
       center: { x: 10, y: 0 },
       centerDepth: 4,
@@ -88,6 +96,8 @@ test("tube depth includes an exposed terminal section beyond the side quad", () 
   };
 
   assert.equal(tubeCoordinatesAt(terminalTube, { x: 11, y: 0 }), null);
+  assert.equal(tubeCapDepthAt(terminalTube, "start", { x: -1, y: 0 }), 2);
+  assert.equal(tubeDepthAt(terminalTube, { x: -1, y: 0 }), 2);
   assert.equal(tubeEndCapDepthAt(terminalTube, { x: 11, y: 0 }), 4);
   assert.equal(tubeDepthAt(terminalTube, { x: 11, y: 0 }), 4);
   assert.equal(tubeEndCapDepthAt(terminalTube, { x: 13, y: 0 }), null);

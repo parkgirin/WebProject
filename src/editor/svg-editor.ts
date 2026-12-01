@@ -248,11 +248,11 @@ export function renderSvgEditor(
       const cap = end === "start" ? surface.startCap : surface.endCap;
       if (!cap) return [];
       const capPoints = cap.points.map((point) => `${point.x},${point.y}`).join(" ");
-      const endpointMaskId = tubeCapEndpointMaskIds.get(`${surface.maskKey}:${end}`);
+      const endpointMaskId = tubeCapEndpointMaskIds.get(`${surface.id}:${end}`);
       const endpointMask = endpointMaskId ? ` mask="url(#${escapeXml(endpointMaskId)})"` : "";
       return [{ depth: cap.centerDepth, markup: `<g class="body-tube-cap-item" data-tube-cap="${end}"${endpointMask}>
-        <polygon class="${fillClass} body-tube-cap"${fillAttributes} points="${capPoints}" fill="${fill}" />
-        ${options.outline === false ? "" : `<polygon class="body-face-outline tube-section-outline"${outlineAttributes} points="${capPoints}"${outlineMask} />`}
+        <polygon class="${fillClass} body-tube-cap" points="${capPoints}" fill="${fill}" />
+        <polygon class="body-face-outline tube-section-outline"${outlineAttributes} points="${capPoints}"${outlineMask} />
       </g>` }];
     }) : [];
     const outline = surface.kind === "tube"
@@ -1165,7 +1165,7 @@ export function renderSvgEditor(
       const sphere = sphereSurfaces.find((candidate) => candidate.endpointId === endpointId);
       if (!sphere) continue;
       const maskId = `tube-cap-endpoint-mask-${tubeIndex}-${end}`;
-      tubeCapEndpointMaskIds.set(`${tube.maskKey}:${end}`, maskId);
+      tubeCapEndpointMaskIds.set(`${tube.id}:${end}`, maskId);
       tubeCapEndpointMaskDefs.push(`<mask id="${maskId}" data-tube-cap-endpoint-mask="${end}" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="4600" height="4780" mask-type="luminance">
         <rect x="-2000" y="-2000" width="4600" height="4780" fill="#fff" />
         <circle cx="${sphere.center.x}" cy="${sphere.center.y}" r="${sphere.projectedRadius}" fill="#000" />
@@ -1599,35 +1599,12 @@ export function renderSvgEditor(
     if (!startJoint || !endJoint) return [];
     const sourceFace = surface.sourceFaceId ? rig.faces.find((face) => face.id === surface.sourceFaceId) : undefined;
     const groupId = surface.groupId;
-    // Peer bands use the exact same camera-facing tube construction as a
-    // limb. The old screen-circle bridge had no actual end-section data, so
-    // it stayed flat when the band turned toward the camera.
-    const geometry = projectedJointTubeGeometry(startJointId, endJointId);
-    if (!geometry) return [];
     const points = surface.points;
-    const pointList = points.map((point) => `${point.x},${point.y}`).join(" ");
     const selected = sourceFace && viewState.selectedTarget === "face" && viewState.selectedFaceId === sourceFace.id
       ? " is-selected" : "";
     const color = resolveColor(rig, sourceFace?.color ?? startJoint.color, sourceFace?.paletteId ?? startJoint.paletteId);
     const depth = (surface.startDepth + surface.endDepth) / 2;
-    const surfaceDepth = Math.max(...geometry.startSectionDepths, ...geometry.endSectionDepths);
-    const cameraForward = getCameraBasis(rig).forward;
-    const facing = geometry.axis.x * cameraForward.x + geometry.axis.y * cameraForward.y + geometry.axis.z * cameraForward.z;
-    const jointIsRendered = (jointId: string) => visibleJoints.some((joint) => joint.id === jointId);
-    // A peer band normally terminates inside its member-joint spheres. Once a
-    // member group is hidden those spheres are gone, so close the exposed end
-    // with the same camera-facing ring that closes a terminal limb tube.
-    const capMarkup = (jointId: string, section: readonly Point[], depths: readonly number[], direction: number) => {
-      if (jointIsRendered(jointId) || facing * direction <= 1e-4) return "";
-      const pointList = section.map((point) => `${point.x},${point.y}`).join(" ");
-      const capDepth = Math.max(...depths);
-      return `<g class="body-tube-section-item peer-capsule-section" data-peer-capsule-section="${escapeXml(group.id)}" data-peer-group-id="${escapeXml(group.id)}" data-peer-capsule-depth="${capDepth}">
-        <polygon class="body-face${selected}" data-peer-capsule data-peer-group-id="${escapeXml(group.id)}" points="${pointList}" fill="${escapeXml(color)}" />
-        <polygon class="body-face-outline tube-section-outline" points="${pointList}" />
-      </g>`;
-    };
-    const startCap = capMarkup(startJointId, geometry.startSection, geometry.startSectionDepths, -1);
-    const endCap = capMarkup(endJointId, geometry.endSection, geometry.endSectionDepths, 1);
+    const surfaceDepth = surfaceDepthRange(surface).max;
     connectionSurfaceOccluders.push({
       points, jointIds: [startJointId, endJointId], groupId,
       order: surface.order,
@@ -1665,8 +1642,12 @@ export function renderSvgEditor(
       order: surface.order,
       depth,
       markup: `<g class="body-face-item peer-capsule-item" data-render-surface="${escapeXml(surface.id)}" data-render-primitive="line" data-vector-path="open"${tubeMask ? ` mask="url(#${tubeMask})"` : ""}>
-        <polygon class="body-face${selected}" data-peer-capsule data-peer-group-id="${escapeXml(group.id)}"${sourceFace ? ` data-face-id="${escapeXml(sourceFace.id)}"` : ""} points="${pointList}" fill="${escapeXml(color)}" />
-        ${startCap}${endCap}
+        ${emitRegisteredSurface(surface, {
+          fill: color,
+          fillClass: `body-face${selected}`,
+          fillAttributes: ` data-peer-capsule data-peer-group-id="${escapeXml(group.id)}"${sourceFace ? ` data-face-id="${escapeXml(sourceFace.id)}"` : ""}`,
+          outline: false,
+        })}
       </g>`,
     }];
   });
@@ -2629,11 +2610,21 @@ export function renderSvgEditor(
   const selectedShapeIds = new Set(viewState.selectedShapeIds ?? [viewState.selectedShapeId].filter(Boolean) as string[]);
   const shapeActualMarkup = (record: (typeof shapeRecords)[number]) => {
     const { shape, points, sphereRadius } = record;
-    const color = escapeXml(resolveColor(rig, shape.color, shape.paletteId));
+    const resolvedColor = resolveColor(rig, shape.color, shape.paletteId);
+    const color = escapeXml(resolvedColor);
     const selectedClass = selectedShapeIds.has(shape.id) ? " is-selected" : "";
-    return shape.kind === "line"
-      ? `<g class="body-art-shape-item" data-render-surface="shape:${escapeXml(shape.id)}" data-render-primitive="line" data-vector-path="open"><line class="body-art-line-outline" x1="${points[0].x}" y1="${points[0].y}" x2="${points[1].x}" y2="${points[1].y}" stroke-width="${(shape.strokeWidth ?? 1) + 3}" /><line class="body-art-line${selectedClass}" data-shape-id="${escapeXml(shape.id)}" x1="${points[0].x}" y1="${points[0].y}" x2="${points[1].x}" y2="${points[1].y}" stroke="${color}" stroke-width="${shape.strokeWidth ?? 1}" /></g>`
-      : shape.kind === "circle"
+    if (shape.kind === "line") {
+      const surface = registeredSurfaces.get(`shape:${shape.id}`);
+      if (surface?.kind !== "tube") return "";
+      return `<g class="body-art-shape-item" data-render-surface="shape:${escapeXml(shape.id)}" data-render-primitive="line" data-vector-path="open" data-shape-id="${escapeXml(shape.id)}">
+        ${emitRegisteredSurface(surface, {
+          fill: resolvedColor,
+          fillClass: `body-art-shape body-art-line${selectedClass}`,
+          outline: true,
+        })}
+      </g>`;
+    }
+    return shape.kind === "circle"
         ? `<g class="body-art-shape-item" data-render-surface="shape:${escapeXml(shape.id)}" data-render-primitive="face" data-vector-path="closed"><ellipse class="body-art-shape${selectedClass}" data-shape-id="${escapeXml(shape.id)}" cx="${points[0].x}" cy="${points[0].y}" rx="${shape.radiusX}" ry="${shape.radiusY}" fill="${color}" /><ellipse class="body-art-shape-outline" cx="${points[0].x}" cy="${points[0].y}" rx="${shape.radiusX}" ry="${shape.radiusY}" /></g>`
         : shape.kind === "sphere"
           ? `<g class="body-art-shape-item" data-render-surface="shape:${escapeXml(shape.id)}" data-render-primitive="point" data-vector-path="open"${sphereSurfaceOcclusionMaskIds.has(`shape:${shape.id}`) ? ` mask="url(#${sphereSurfaceOcclusionMaskIds.get(`shape:${shape.id}`)})"` : ""}><circle class="body-art-shape body-art-sphere${selectedClass}" data-shape-id="${escapeXml(shape.id)}" data-art-sphere cx="${points[0].x}" cy="${points[0].y}" r="${sphereRadius}" fill="${color}" /><circle class="body-art-shape-outline" cx="${points[0].x}" cy="${points[0].y}" r="${sphereRadius}" /></g>`

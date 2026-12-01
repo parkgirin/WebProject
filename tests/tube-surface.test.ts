@@ -518,7 +518,7 @@ test("head sphere and an unrelated arm use the shared surface-depth rule", () =>
   assert.match(headMask, /data-sphere-tube-occluder="left-upper-arm"/);
 });
 
-test("terminal tube sections render a projected cap or a stable edge line", () => {
+test("every tube renders both projected section surfaces", () => {
   const viewState: EditorViewState = {
     outlinesVisible: true, hideSameJointEdges: true, selectedFaceId: null, selectedTarget: "joint",
     inspectorTab: "selection", editBodyProportions: false, activeTool: "select", paintColor: "#dca27b",
@@ -527,13 +527,19 @@ test("terminal tube sections render a projected cap or a stable edge line", () =
   const edgeOnRig = createDefaultRig();
   const edgeOnHost = { innerHTML: "" } as SVGSVGElement;
   renderSvgEditor(edgeOnHost, edgeOnRig, { jointId: null, axisId: null, jointIds: [] }, viewState);
-  assert.doesNotMatch(edgeOnHost.innerHTML, /data-tube-section-face-id="left-lower-arm"/);
+  const tubeMarkup = (html: string) => {
+    const start = html.indexOf('data-render-surface="face:left-lower-arm"');
+    const end = html.indexOf('data-render-surface="', start + 30);
+    assert.ok(start >= 0);
+    return html.slice(start, end >= 0 ? end : undefined);
+  };
+  assert.match(tubeMarkup(edgeOnHost.innerHTML), /data-tube-cap="start"/);
+  assert.match(tubeMarkup(edgeOnHost.innerHTML), /data-tube-cap="end"/);
 
   edgeOnRig.joints.find((joint) => joint.id === "left-wrist")!.bodyVisible = false;
   renderSvgEditor(edgeOnHost, edgeOnRig, { jointId: null, axisId: null, jointIds: [] }, viewState);
-  assert.match(edgeOnHost.innerHTML, /data-tube-section-face-id="left-lower-arm" data-tube-end-curvature/);
-  assert.match(edgeOnHost.innerHTML, /data-tube-side-end/);
-  assert.match(edgeOnHost.innerHTML, /tube-end-curvature-outline/);
+  assert.match(tubeMarkup(edgeOnHost.innerHTML), /data-tube-cap="start"/);
+  assert.match(tubeMarkup(edgeOnHost.innerHTML), /data-tube-cap="end"/);
   assert.doesNotMatch(edgeOnHost.innerHTML, /data-bridge-joint-id="left-wrist"/);
 
   const facingRig = createDefaultRig();
@@ -542,21 +548,8 @@ test("terminal tube sections render a projected cap or a stable edge line", () =
   facingWrist.bodyVisible = false;
   const facingHost = { innerHTML: "" } as SVGSVGElement;
   renderSvgEditor(facingHost, facingRig, { jointId: null, axisId: null, jointIds: [] }, viewState);
-  assert.match(facingHost.innerHTML, /data-tube-section-face-id="left-lower-arm"[\s\S]*?data-tube-section-cap/);
-  assert.match(facingHost.innerHTML, /tube-section-outline/);
-
-  const shallowFacingRig = createDefaultRig();
-  const shallowFacingWrist = shallowFacingRig.joints.find((joint) => joint.id === "left-wrist")!;
-  shallowFacingWrist.z = 2;
-  shallowFacingWrist.bodyVisible = false;
-  const shallowFacingHost = { innerHTML: "" } as SVGSVGElement;
-  renderSvgEditor(shallowFacingHost, shallowFacingRig, { jointId: null, axisId: null, jointIds: [] }, viewState);
-  const shallowFacingSection = shallowFacingHost.innerHTML.match(
-    /<g class="([^"]*)" data-tube-section-face-id="left-lower-arm"[^>]*>([\s\S]*?)<\/g>/,
-  );
-  assert.ok(shallowFacingSection);
-  assert.doesNotMatch(shallowFacingSection[1], /body-tube-side-end/);
-  assert.match(shallowFacingSection[2], /data-tube-section-cap/);
+  assert.match(tubeMarkup(facingHost.innerHTML), /data-tube-cap="start"/);
+  assert.match(tubeMarkup(facingHost.innerHTML), /data-tube-cap="end"/);
 
   const awayRig = createDefaultRig();
   const awayWrist = awayRig.joints.find((joint) => joint.id === "left-wrist")!;
@@ -564,9 +557,8 @@ test("terminal tube sections render a projected cap or a stable edge line", () =
   awayWrist.bodyVisible = false;
   const awayHost = { innerHTML: "" } as SVGSVGElement;
   renderSvgEditor(awayHost, awayRig, { jointId: null, axisId: null, jointIds: [] }, viewState);
-  assert.match(awayHost.innerHTML, /data-tube-end-curvature/);
-  assert.match(awayHost.innerHTML, /data-tube-side-end/);
-  assert.doesNotMatch(awayHost.innerHTML, /data-tube-section-cap/);
+  assert.match(tubeMarkup(awayHost.innerHTML), /data-tube-cap="start"/);
+  assert.match(tubeMarkup(awayHost.innerHTML), /data-tube-cap="end"/);
 });
 
 test("terminal tube caps receive local depth masks outside the side surface", () => {
@@ -589,7 +581,7 @@ test("terminal tube caps receive local depth masks outside the side surface", ()
 
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
   const mask = host.innerHTML.match(/<mask[^>]*data-tube-occlusion-face-id="left-lower-arm"[^>]*>([\s\S]*?)<\/mask>/)?.[1] ?? "";
-  assert.match(mask, /data-tube-depth-occluder="shape:head-base" data-tube-end-cap-occluder/);
+  assert.match(mask, /data-tube-depth-occluder="shape:head-base" data-tube-cap-occluder="end"/);
 });
 
 test("overlapping legs resolve visibility from local tube surface depth", () => {
