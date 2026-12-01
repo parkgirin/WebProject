@@ -416,9 +416,12 @@ export function validateRig(
   const shapeIds = new Set<string>();
   const groupIds = new Set<string>();
   const paletteIds = new Set<string>();
-  if (rig.elementLayers && ["joints", "axes", "faces", "shapes"].some((key) => (
+  if (rig.elementLayers && ["spheres", "tubes", "faces"].some((key) => (
     typeof rig.elementLayers![key as ElementLayerId] !== "boolean"
   ))) errors.push("Invalid element layer visibility");
+  if (rig.surfaceVisibility && Object.entries(rig.surfaceVisibility).some(([id, visible]) => !id.trim() || typeof visible !== "boolean")) {
+    errors.push("Invalid generated surface visibility");
+  }
 
   if (!isHexColor(rig.defaultColor)) {
     errors.push(`Invalid default color: ${rig.defaultColor}`);
@@ -654,6 +657,10 @@ export function validateRig(
     }
     faceIds.add(face.id);
 
+    if (face.visible !== undefined && typeof face.visible !== "boolean") {
+      errors.push(`Face visibility must be boolean: ${face.id}`);
+    }
+
     if (face.color !== undefined && !isHexColor(face.color)) {
       errors.push(`Invalid face color: ${face.id}.${face.color}`);
     }
@@ -745,6 +752,9 @@ export function validateRig(
   for (const shape of rig.artShapes ?? []) {
     if (!shape.id.trim() || shapeIds.has(shape.id)) errors.push(`Invalid or duplicate art shape id: ${shape.id}`);
     shapeIds.add(shape.id);
+    if (shape.visible !== undefined && typeof shape.visible !== "boolean") {
+      errors.push(`Art shape visibility must be boolean: ${shape.id}`);
+    }
     if (shape.kind === "polygon" && shape.vertices.length < 3) errors.push(`Art shape needs at least three vertices: ${shape.id}`);
     if (shape.kind === "line" && (shape.vertices.length !== 2 || !(shape.strokeWidth! > 0) || !Number.isFinite(shape.strokeWidth))) {
       errors.push(`Art line needs two vertices and a positive width: ${shape.id}`);
@@ -837,7 +847,22 @@ export class RigState {
     rig.outputPivot ??= { mode: "auto", space: "output-canvas", x: 300, y: 700 };
     rig.artShapes ??= [];
     rig.artCompositeGroups ??= [];
-    rig.elementLayers ??= { joints: true, axes: true, faces: true, shapes: true };
+    const legacyLayers = rig.elementLayers as (typeof rig.elementLayers & {
+      joints?: boolean; axes?: boolean; shapes?: boolean;
+    }) | undefined;
+    if (!legacyLayers || typeof legacyLayers.spheres !== "boolean"
+      || typeof legacyLayers.tubes !== "boolean" || typeof legacyLayers.faces !== "boolean") {
+      const legacyShapesVisible = legacyLayers?.shapes !== false;
+      rig.elementLayers = {
+        spheres: legacyLayers?.joints !== false && legacyShapesVisible,
+        tubes: legacyLayers?.faces !== false && legacyShapesVisible,
+        faces: legacyLayers?.faces !== false && legacyShapesVisible,
+      };
+    } else {
+      delete legacyLayers.joints;
+      delete legacyLayers.axes;
+      delete legacyLayers.shapes;
+    }
     for (const joint of rig.joints) {
       if (!joint.parentJointId) continue;
       joint.baseDistance ??= Math.hypot(joint.x, joint.y);
@@ -1377,8 +1402,25 @@ export class RigState {
   }
 
   public setElementLayerVisibility(layer: ElementLayerId, visible: boolean): void {
-    this.rig.elementLayers ??= { joints: true, axes: true, faces: true, shapes: true };
+    this.rig.elementLayers ??= { spheres: true, tubes: true, faces: true };
     this.rig.elementLayers[layer] = visible;
+    this.notify();
+  }
+
+  public setFaceVisible(faceId: string, visible: boolean): void {
+    this.getFace(faceId).visible = visible;
+    this.notify();
+  }
+
+  public setArtShapeVisible(shapeId: string, visible: boolean): void {
+    this.getArtShape(shapeId).visible = visible;
+    this.notify();
+  }
+
+  public setGeneratedSurfaceVisible(surfaceId: string, visible: boolean): void {
+    if (!surfaceId.trim()) return;
+    this.rig.surfaceVisibility ??= {};
+    this.rig.surfaceVisibility[surfaceId] = visible;
     this.notify();
   }
 
@@ -1705,11 +1747,12 @@ export class RigState {
   public setDerivedCapsuleSection(
     peerGroupId: string,
     sectionId: string,
-    changes: Partial<Pick<import("./types.ts").DerivedCapsuleSection, "offset" | "negativeDistance" | "positiveDistance" | "radius" | "tubeVisible" | "selectionEnabled">>,
+    changes: Partial<Pick<import("./types.ts").DerivedCapsuleSection, "visible" | "offset" | "negativeDistance" | "positiveDistance" | "radius" | "tubeVisible" | "selectionEnabled">>,
   ): void {
     const group = this.rig.peerGroups.find((candidate) => candidate.id === peerGroupId);
     const section = group?.derivedCapsules?.find((candidate) => candidate.id === sectionId);
     if (!section) return;
+    if (changes.visible !== undefined) section.visible = changes.visible;
     if (changes.offset) section.offset = { ...changes.offset };
     if (changes.negativeDistance !== undefined && Number.isFinite(changes.negativeDistance)) section.negativeDistance = Math.max(0, changes.negativeDistance);
     if (changes.positiveDistance !== undefined && Number.isFinite(changes.positiveDistance)) section.positiveDistance = Math.max(0, changes.positiveDistance);

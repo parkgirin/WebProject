@@ -12,7 +12,7 @@ export function createDefaultRig(): Rig {
   const depth = preset.depthProfile;
   const rig: Rig = {
     defaultColor: "#dca27b",
-    elementLayers: { joints: true, axes: true, faces: true, shapes: true },
+    elementLayers: { spheres: true, tubes: true, faces: true },
     perspectiveEnabled: true,
     projectionStrength: 35,
     viewYRotation: 0,

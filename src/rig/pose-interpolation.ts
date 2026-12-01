@@ -128,6 +128,8 @@ export function interpolatePoseRig(start: Rig, end: Rig, amount: number): Rig {
   for (const face of result.faces) {
     const endFace = endFaces.get(face.id);
     if (!endFace) throw new Error("보간할 두 포즈의 면 구조가 일치하지 않습니다.");
+    face.visible = t < 1 ? start.faces.find((candidate) => candidate.id === face.id)?.visible
+      : endFace.visible;
     face.color = interpolateColor(resolveFaceColor(start, face.id), resolveFaceColor(end, face.id), t);
     delete face.paletteId;
   }
@@ -135,6 +137,7 @@ export function interpolatePoseRig(start: Rig, end: Rig, amount: number): Rig {
   for (const shape of result.artShapes ?? []) {
     const endShape = endShapes.get(shape.id);
     if (!endShape || shape.kind !== endShape.kind || shape.vertices.length !== endShape.vertices.length) throw new Error("보간할 두 포즈의 도형 구조가 일치하지 않습니다.");
+    shape.visible = t < 1 ? shape.visible : endShape.visible;
     for (const vertex of shape.vertices) {
       const other = endShape.vertices.find((candidate) => candidate.id === vertex.id);
       if (!other || other.source !== vertex.source) throw new Error("보간할 두 포즈의 도형 꼭짓점 구조가 일치하지 않습니다.");

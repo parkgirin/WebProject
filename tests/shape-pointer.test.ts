@@ -127,7 +127,8 @@ test("marquee bounds select intersecting visible shapes including their circle r
   assert.deepEqual(getArtShapeIdsInMarquee(state.rig, 225, 275, 170, 210), [circle, line]);
   assert.deepEqual(getArtShapeIdsInMarquee(state.rig, 330, 330, 330, 330), [outside]);
 
-  state.rig.elementLayers!.shapes = false;
+  state.rig.elementLayers!.faces = false;
+  state.rig.elementLayers!.tubes = false;
   assert.deepEqual(getArtShapeIdsInMarquee(state.rig, 0, 600, 0, 780), []);
 });
 

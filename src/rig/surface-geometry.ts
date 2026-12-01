@@ -57,13 +57,16 @@ export interface TubeRenderSurface extends SurfaceStack {
   jointIds: [string, string];
   /** The two sphere endpoints joined by this tube, when they are rendered. */
   endpointIds?: [string, string];
-  endCap?: {
+  startCap?: TubeRenderCap;
+  endCap?: TubeRenderCap;
+}
+
+export interface TubeRenderCap {
     center: Point;
     centerDepth: number;
     points: Point[];
     depths: number[];
     bounds: SurfaceBounds;
-  };
 }
 
 export interface PolygonRenderPatch {
@@ -110,28 +113,6 @@ export function vectorGraphicElementOf(surface: RenderSurface): VectorGraphicEle
     };
   }
   return { primitive: "face", anchors: surface.points, closed: true, fill: true, stroke: true };
-}
-
-/**
- * One capsule is always submitted as two sphere surfaces and one tube
- * surface. Renderers must register these independently before depth masking;
- * emitting a capsule as one SVG group loses local camera depth.
- */
-export interface CapsuleRenderSurfaces {
-  id: string;
-  startSphere: SphereRenderSurface;
-  tube: TubeRenderSurface;
-  endSphere: SphereRenderSurface;
-}
-
-/** Register a capsule's three independently depth-tested render surfaces. */
-export function createCapsuleRenderSurfaces(
-  id: string,
-  startSphere: SphereRenderSurface,
-  tube: TubeRenderSurface,
-  endSphere: SphereRenderSurface,
-): CapsuleRenderSurfaces {
-  return { id, startSphere, tube, endSphere };
 }
 
 export function boundsOf(points: readonly Point[]): SurfaceBounds {
@@ -235,8 +216,8 @@ function triangleDepthAt(
   return firstWeight * depths[0] + secondWeight * depths[1] + thirdWeight * depths[2];
 }
 
-export function tubeEndCapDepthAt(surface: TubeRenderSurface, point: Point): number | null {
-  const cap = surface.endCap;
+export function tubeCapDepthAt(surface: TubeRenderSurface, end: "start" | "end", point: Point): number | null {
+  const cap = end === "start" ? surface.startCap : surface.endCap;
   if (!cap || point.x < cap.bounds.minX || point.x > cap.bounds.maxX
     || point.y < cap.bounds.minY || point.y > cap.bounds.maxY) return null;
   for (let index = 0; index < cap.points.length; index += 1) {
@@ -251,12 +232,17 @@ export function tubeEndCapDepthAt(surface: TubeRenderSurface, point: Point): num
   return null;
 }
 
+export function tubeEndCapDepthAt(surface: TubeRenderSurface, point: Point): number | null {
+  return tubeCapDepthAt(surface, "end", point);
+}
+
 export function tubeDepthAt(surface: TubeRenderSurface, point: Point): number | null {
   const sideDepth = tubeCoordinatesAt(surface, point)?.depth ?? null;
-  const capDepth = tubeEndCapDepthAt(surface, point);
-  if (sideDepth === null) return capDepth;
-  if (capDepth === null) return sideDepth;
-  return Math.max(sideDepth, capDepth);
+  const startCapDepth = tubeCapDepthAt(surface, "start", point);
+  const endCapDepth = tubeCapDepthAt(surface, "end", point);
+  return [sideDepth, startCapDepth, endCapDepth].reduce<number | null>((depth, candidate) => (
+    candidate === null ? depth : depth === null ? candidate : Math.max(depth, candidate)
+  ), null);
 }
 
 export function polygonDepthAt(surface: PolygonRenderSurface, point: Point): number | null {

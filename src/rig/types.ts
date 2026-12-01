@@ -149,6 +149,8 @@ export interface PeerGroup {
 
 export interface DerivedCapsuleSection {
   id: string;
+  /** Output visibility for this derived section. Missing values are visible. */
+  visible?: boolean;
   /** Optional derived capsule whose local frame is this section's frame. */
   parentSectionId?: string;
   offset: { x: number; y: number; z: number };
@@ -199,6 +201,8 @@ export interface AxisExpansion extends AxisExpansionRule {
 
 export interface Face {
   id: string;
+  /** Output visibility. Missing values from older projects are visible. */
+  visible?: boolean;
   vertices: JointPointRef[];
   /** Procedural surfaces retain face styling/selection without authored axis endpoints. */
   proceduralSurface?: "torso" | "peer-capsule" | "waist-hip";
@@ -246,6 +250,8 @@ export type ArtCompositeMode = "paint" | "cutout" | "overlay";
 
 export interface ArtShape {
   id: string;
+  /** Output visibility. Missing values from older projects are visible. */
+  visible?: boolean;
   kind: "polygon" | "line" | "circle" | "sphere";
   vertices: ArtShapeVertex[];
   /** Line thickness in model units. Used only when kind is line. */
@@ -277,9 +283,14 @@ export interface ArtCompositeGroup {
   compositeMode?: ArtCompositeMode;
 }
 
-export type ElementLayerId = "joints" | "axes" | "faces" | "shapes";
+export type ElementLayerId = "spheres" | "tubes" | "faces";
 
-export type ElementLayerVisibility = Record<ElementLayerId, boolean>;
+export type ElementLayerVisibility = Record<ElementLayerId, boolean> & {
+  /** Legacy source-category switches, read only while migrating old projects. */
+  joints?: boolean;
+  axes?: boolean;
+  shapes?: boolean;
+};
 
 export interface OutputPivot {
   mode: "auto" | "manual";
@@ -315,6 +326,8 @@ export interface Rig {
   artCompositeGroups?: ArtCompositeGroup[];
   /** Photo-editor style global visibility for each element category. */
   elementLayers?: ElementLayerVisibility;
+  /** Visibility overrides for generated render surfaces keyed by stable surface id. */
+  surfaceVisibility?: Record<string, boolean>;
 }
 
 /** A normalized XY outline extruded symmetrically along local Z. */

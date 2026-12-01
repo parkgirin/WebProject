@@ -93,6 +93,7 @@ export interface AppearanceDefinition {
   artShapes: ArtShape[];
   artCompositeGroups: ArtCompositeGroup[];
   elementLayers?: ElementLayerVisibility;
+  surfaceVisibility?: Record<string, boolean>;
 }
 
 export type JointAppearance = Pick<Joint,
@@ -100,7 +101,7 @@ export type JointAppearance = Pick<Joint,
   | "outlineVisible" | "faceExtensionEnabled">;
 
 export type FaceAppearance = Pick<Face,
-  "color" | "paletteId" | "groupId" | "layerOrder" | "orderOffset">;
+  "visible" | "color" | "paletteId" | "groupId" | "layerOrder" | "orderOffset">;
 
 export interface OutputView {
   rotation: Quaternion;
@@ -343,6 +344,7 @@ export function createAppearanceDefinition(rig: Rig): AppearanceDefinition {
     artShapes: structuredClone(rig.artShapes ?? []),
     artCompositeGroups: structuredClone(rig.artCompositeGroups ?? []),
     ...(rig.elementLayers ? { elementLayers: structuredClone(rig.elementLayers) } : {}),
+    ...(rig.surfaceVisibility ? { surfaceVisibility: structuredClone(rig.surfaceVisibility) } : {}),
   };
 }
 
@@ -488,6 +490,8 @@ export function materializeProjectRig(project: ProjectDocument): Rig {
     artCompositeGroups: structuredClone(project.appearance.artCompositeGroups),
     ...(project.appearance.elementLayers
       ? { elementLayers: structuredClone(project.appearance.elementLayers) } : {}),
+    ...(project.appearance.surfaceVisibility
+      ? { surfaceVisibility: structuredClone(project.appearance.surfaceVisibility) } : {}),
   };
 }
 
@@ -567,6 +571,7 @@ function pickJointAppearance(joint: Joint): JointAppearance {
 
 function pickFaceAppearance(face: Face): FaceAppearance {
   return {
+    ...(face.visible !== undefined ? { visible: face.visible } : {}),
     ...(face.color ? { color: face.color } : {}),
     ...(face.paletteId ? { paletteId: face.paletteId } : {}),
     ...(face.groupId ? { groupId: face.groupId } : {}),

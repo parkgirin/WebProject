@@ -8,7 +8,14 @@ export interface EditorSelection {
 
 export interface EditorViewState {
   outlinesVisible: boolean;
-  hideSameJointEdges: boolean;
+  /** Apply every SVG mask after complete source geometry has been generated. */
+  masksEnabled?: boolean;
+  /** Color registered sphere, tube, and face surfaces in the editor only. */
+  surfaceDebugColorsEnabled?: boolean;
+  /** @deprecated Interim field kept for view-state compatibility. */
+  occlusionMasksEnabled?: boolean;
+  /** @deprecated Legacy outline field; its presence keeps masks enabled for old callers. */
+  hideSameJointEdges?: boolean;
   /** Extend two adjacent faces to their boundary intersections when their shared joint is hidden. */
   extendHiddenJointFaces?: boolean;
   selectedFaceId: string;

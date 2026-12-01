@@ -85,7 +85,8 @@ export function createApp(container: HTMLDivElement): void {
   };
   const viewState: EditorViewState = {
     outlinesVisible: true,
-    hideSameJointEdges: true,
+    masksEnabled: false,
+    surfaceDebugColorsEnabled: false,
     extendHiddenJointFaces: false,
     selectedFaceId: "torso",
     selectedShapeId: null,
@@ -183,7 +184,6 @@ export function createApp(container: HTMLDivElement): void {
                 <button type="button" class="mobile-legacy-panel-button" data-toggle-mobile-timeline aria-expanded="false">타임라인</button>
               </div>
               <div class="canvas-actions">
-                <span>관절 ${state.rig.joints.filter((joint) => !joint.isVirtual).length} · 면 ${state.rig.faces.length} · 도형 <b data-shape-count>0</b></span>
                 <label class="avatar-preset-control">인체 체형
                   <select data-avatar-preset aria-label="아바타 체형 프리셋">
                     ${AVATAR_PROPORTION_PRESETS.map((preset) => `<option value="${preset.id}">${preset.name}</option>`).join("")}
@@ -203,7 +203,8 @@ export function createApp(container: HTMLDivElement): void {
                 <span class="avatar-preset-status" data-pose-preset-status aria-live="polite"></span>
                 <button class="world-panel-toggle" type="button" data-toggle-world-panel aria-expanded="true">월드 축 · 회전</button>
                 <label class="toolbar-toggle"><input type="checkbox" data-show-outlines checked />외곽선</label>
-                <label class="toolbar-toggle"><input type="checkbox" data-hide-same-joint-edges checked />관절 끝선 숨김</label>
+                <label class="toolbar-toggle" title="완전한 원본 형상을 만든 뒤 모든 SVG 마스크를 적용합니다."><input type="checkbox" data-masks-enabled />모든 마스크 적용</label>
+                <label class="toolbar-toggle" title="등록된 구·튜브·면을 작업용 색상으로 구분합니다. 내보내기에는 적용되지 않습니다."><input type="checkbox" data-surface-debug-colors />표면 종류 색상</label>
                 <label class="toolbar-toggle"><input type="checkbox" data-extend-hidden-joint-faces />숨김 관절 면 연장</label>
               </div>
             </div>
@@ -402,7 +403,8 @@ export function createApp(container: HTMLDivElement): void {
   const controlsDialog = requireElement<HTMLDialogElement>(container, "[data-controls-dialog]");
   const closeControlsButton = requireElement<HTMLButtonElement>(container, "[data-close-controls]");
   const outlineToggle = requireElement<HTMLInputElement>(container, "[data-show-outlines]");
-  const sameJointEdgeToggle = requireElement<HTMLInputElement>(container, "[data-hide-same-joint-edges]");
+  const maskToggle = requireElement<HTMLInputElement>(container, "[data-masks-enabled]");
+  const surfaceDebugColorToggle = requireElement<HTMLInputElement>(container, "[data-surface-debug-colors]");
   const extendHiddenJointFacesToggle = requireElement<HTMLInputElement>(container, "[data-extend-hidden-joint-faces]");
   const previewDialog = requireElement<HTMLDialogElement>(container, "[data-export-preview-dialog]");
   const previewImage = requireElement<HTMLImageElement>(container, "[data-export-preview-image]");
@@ -497,7 +499,6 @@ export function createApp(container: HTMLDivElement): void {
   const zoomToolButton = requireElement<HTMLButtonElement>(container, "[data-tool-zoom]");
   const panToolButton = requireElement<HTMLButtonElement>(container, "[data-tool-pan]");
   const layerOrderToolButton = requireElement<HTMLButtonElement>(container, "[data-tool-layer-order]");
-  const shapeCount = requireElement<HTMLElement>(container, "[data-shape-count]");
   const paintColorInput = requireElement<HTMLInputElement>(container, "[data-paint-color]");
   const paletteGrid = requireElement<HTMLElement>(container, ".palette-grid");
   const togglePosePlaybackButton = requireElement<HTMLButtonElement>(container, "[data-toggle-pose-playback]");
@@ -824,7 +825,6 @@ export function createApp(container: HTMLDivElement): void {
     colorToolButton.classList.toggle("is-active", viewState.activeTool === "color");
     layerOrderToolButton.classList.toggle("is-active", viewState.activeTool === "layer-order");
     layerOrderToolButton.setAttribute("aria-pressed", String(viewState.activeTool === "layer-order"));
-    shapeCount.textContent = String(currentShapes.length);
     const activePalette = viewState.paintPaletteId
       ? state.rig.palette.find((entry) => entry.id === viewState.paintPaletteId)
       : undefined;
@@ -1742,7 +1742,8 @@ export function createApp(container: HTMLDivElement): void {
     state.setGlobalAxisRotation(axis, state.getGlobalAxisRotation(axis) + Number(button.dataset.stepAngle));
   }));
   bindCheckbox(outlineToggle, (outlinesVisible) => setViewState({ outlinesVisible }));
-  bindCheckbox(sameJointEdgeToggle, (hideSameJointEdges) => setViewState({ hideSameJointEdges }));
+  bindCheckbox(maskToggle, (masksEnabled) => setViewState({ masksEnabled }));
+  bindCheckbox(surfaceDebugColorToggle, (surfaceDebugColorsEnabled) => setViewState({ surfaceDebugColorsEnabled }));
   bindCheckbox(extendHiddenJointFacesToggle, (extendHiddenJointFaces) => setViewState({ extendHiddenJointFaces }));
   bindDialog(openControlsButton, closeControlsButton, controlsDialog);
   bindDialog(openPresetButton, closePresetButton, presetDialog, () => {

@@ -137,7 +137,9 @@ function createExportSvg(source: SVGSVGElement, bounds: DrawingExportBoundsMode 
     }
     .show-outlines .body-art-line-outline { stroke: #684936; stroke-opacity: .58; }
   `;
-  svg.append(style, body.cloneNode(true));
+  const exportedBody = body.cloneNode(true) as SVGGElement;
+  exportedBody.classList.remove("show-surface-debug-colors");
+  svg.append(style, exportedBody);
   return { svg, width, height };
 }
 

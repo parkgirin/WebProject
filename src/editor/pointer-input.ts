@@ -930,8 +930,10 @@ function getShapeDepth(rig: RigState["rig"], shapeId: string, vertexId?: string)
 export function getArtShapeIdsInMarquee(
   rig: RigState["rig"], left: number, right: number, top: number, bottom: number,
 ): string[] {
-  if (rig.elementLayers?.shapes === false) return [];
   return (rig.artShapes ?? []).flatMap((shape) => {
+    const layerVisible = shape.kind === "sphere" ? rig.elementLayers?.spheres !== false
+      : shape.kind === "line" ? rig.elementLayers?.tubes !== false : rig.elementLayers?.faces !== false;
+    if (!layerVisible || shape.visible === false) return [];
     if (shape.groupId && rig.groups.find((group) => group.id === shape.groupId)?.visible === false) return [];
     const points = shape.vertices.map((vertex) => {
       const jointId = vertex.source === "axis-point" || vertex.source === "joint-center" ? vertex.jointId

@@ -83,9 +83,25 @@ export function renderInspector(
   const faceRotation = state.getFaceRotationAngle(viewState.selectedFaceId);
   const jointWorld = joint ? getJointWorldTransform(state.rig, joint.id) : null;
   const groupOrder = (_groupId: string | undefined) => 0;
-  const elementLayers = state.rig.elementLayers ?? { joints: true, axes: true, faces: true, shapes: true };
-  const jointLayerOrder = joint?.renderOrder ?? 0;
-  const jointFinalOrder = joint ? groupOrder(joint.groupId) + jointLayerOrder : 0;
+  const elementLayers = state.rig.elementLayers ?? { spheres: true, tubes: true, faces: true };
+  const isTubeFace = (face: typeof selectedFace) => Boolean(face.cameraFacingLimb || face.proceduralSurface === "peer-capsule");
+  const derivedLayerItems = state.rig.peerGroups.flatMap((group) => (group.derivedCapsules ?? [])
+    .map((section) => ({ group, section })));
+  const generatedPeerTubeItems = state.rig.peerGroups.filter((group) => group.virtualCapsule
+    && !state.rig.faces.some((face) => face.proceduralSurface === "peer-capsule"
+      && face.rotationTarget.type === "peer" && face.rotationTarget.peerGroupId === group.id));
+  const connectionTubeLayerItems = [
+    ...(state.rig.faces.some((face) => face.proceduralSurface === "torso") ? [
+      { id: "shoulder-chest-tube:0", ownerFaceId: "torso" },
+      { id: "shoulder-chest-tube:1", ownerFaceId: "torso" },
+      { id: "chest-waist-tube:0", ownerFaceId: "torso" },
+      { id: "chest-waist-tube:1", ownerFaceId: "torso" },
+    ] : []),
+    ...(state.rig.faces.some((face) => face.proceduralSurface === "waist-hip") ? [
+      { id: "waist-hip-tube:0", ownerFaceId: "waist-hip" },
+      { id: "waist-hip-tube:1", ownerFaceId: "waist-hip" },
+    ] : []),
+  ];
   const faceLayerOrder = state.getFaceLayerOrder(selectedFace.id);
   const faceFinalOrder = groupOrder(selectedFace.groupId) + faceLayerOrder;
   const shapeLayerOrder = selectedShape?.layerOrder ?? 0;
@@ -385,26 +401,6 @@ export function renderInspector(
     <p class="hint">일반 관절 드래그는 연결 거리를 유지합니다. Alt(Option)를 누르거나 이 옵션을 켜면 관절 사이 길이를 변경합니다.</p>
     ${viewState.selectedTarget === "joint" ? jointSelectionMarkup : faceMarkup}`;
 
-  const stackEntries = [
-    ...state.rig.joints
-      .filter((candidate) => candidate.bodyVisible)
-      .map((candidate) => ({
-        type: "joint" as const,
-        id: candidate.id,
-        order: groupOrder(candidate.groupId) + candidate.renderOrder,
-      })),
-    ...state.rig.faces.map((face) => ({
-      type: "face" as const,
-      id: face.id,
-      order: groupOrder(face.groupId) + state.getFaceLayerOrder(face.id),
-    })),
-    ...(state.rig.artShapes ?? []).map((shape) => ({
-      type: "shape" as const,
-      id: shape.id,
-      order: groupOrder(shape.groupId) + shape.layerOrder,
-    })),
-  ].sort((first, second) => second.order - first.order || first.id.localeCompare(second.id));
-
   const layerPanel = `
     <div class="layer-section is-tab-root">
       ${targetSummary}
@@ -414,61 +410,47 @@ export function renderInspector(
       </div>
       ${joint ? renderLayerEditorRow({
         type: "joint",
+        label: "구",
         id: joint.id,
         active: viewState.selectedTarget === "joint",
         groupOptions: renderGroupOptions(state, joint.groupId),
-        layerOrder: jointLayerOrder,
-        finalOrder: jointFinalOrder,
       }) : ""}
       ${renderLayerEditorRow({
         type: "face",
+        label: isTubeFace(selectedFace) ? "튜브" : "면",
         id: selectedFace.id,
         active: viewState.selectedTarget === "face",
         groupOptions: renderGroupOptions(state, selectedFace.groupId),
-        layerOrder: faceLayerOrder,
-        finalOrder: faceFinalOrder,
       })}
       ${selectedShape ? renderLayerEditorRow({
         type: "shape",
+        label: selectedShape.kind === "sphere" ? "구" : selectedShape.kind === "line" ? "튜브" : "면",
         id: selectedShape.id,
         active: true,
         groupOptions: renderGroupOptions(state, selectedShape.groupId),
-        layerOrder: shapeLayerOrder,
-        finalOrder: shapeFinalOrder,
       }) : ""}
       <div class="element-layer-groups">
         <section class="element-layer-group">
-          <div class="section-heading"><label class="element-layer-toggle"><input type="checkbox" data-element-layer="joints"${elementLayers.joints ? " checked" : ""} /><strong>관절 레이어</strong></label><span>${state.rig.joints.filter((item) => !item.isVirtual).length}</span></div>
-          ${state.rig.joints.filter((item) => !item.isVirtual).map((item) => `<div class="element-layer-item"><button type="button" data-stack-joint="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button><small>${groupOrder(item.groupId) + item.renderOrder}</small></div>`).join("")}
+          <div class="section-heading"><label class="element-layer-toggle"><input type="checkbox" data-element-layer="spheres"${elementLayers.spheres ? " checked" : ""} /><strong>구</strong></label><span>${state.rig.joints.filter((item) => !item.isVirtual).length + (state.rig.artShapes ?? []).filter((item) => item.kind === "sphere").length + derivedLayerItems.filter(({ section }) => section.tubeVisible === false).length}</span></div>
+          ${state.rig.joints.filter((item) => !item.isVirtual).map((item) => `<div class="element-layer-item${item.bodyVisible ? "" : " is-inactive"}"><input type="checkbox" data-item-joint-visible="${escapeHtml(item.id)}" aria-label="${escapeHtml(item.id)} 구 활성화"${item.bodyVisible ? " checked" : ""} /><button type="button" data-stack-joint="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button></div>`).join("")}
+          ${(state.rig.artShapes ?? []).filter((item) => item.kind === "sphere").map((item) => `<div class="element-layer-item${item.visible === false ? " is-inactive" : ""}"><input type="checkbox" data-item-shape-visible="${escapeHtml(item.id)}" aria-label="${escapeHtml(item.id)} 구 활성화"${item.visible === false ? "" : " checked"} /><button type="button" data-stack-shape="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button></div>`).join("")}
+          ${derivedLayerItems.filter(({ section }) => section.tubeVisible === false).map(({ group, section }) => `<div class="element-layer-item${section.visible === false ? " is-inactive" : ""}"><input type="checkbox" data-item-derived-visible="${escapeHtml(section.id)}" data-peer-group-id="${escapeHtml(group.id)}" aria-label="${escapeHtml(section.id)} 구 활성화"${section.visible === false ? "" : " checked"} /><button type="button" data-stack-derived-capsule="${escapeHtml(section.id)}" data-peer-group-id="${escapeHtml(group.id)}">${escapeHtml(section.id)}</button></div>`).join("")}
         </section>
         <section class="element-layer-group">
-          <div class="section-heading"><label class="element-layer-toggle"><input type="checkbox" data-element-layer="axes"${elementLayers.axes ? " checked" : ""} /><strong>축 가이드 레이어</strong></label><span>${state.rig.joints.reduce((count, item) => count + item.axes.length, 0)}</span></div>
-          ${state.rig.joints.flatMap((item) => item.axes.map((axis) => `<div class="element-layer-item"><button type="button" data-stack-axis data-axis-joint-id="${escapeHtml(item.id)}" data-axis-id="${escapeHtml(axis.id)}">${escapeHtml(item.id)} / ${escapeHtml(axis.id)}</button></div>`)).join("")}
+          <div class="section-heading"><label class="element-layer-toggle"><input type="checkbox" data-element-layer="tubes"${elementLayers.tubes ? " checked" : ""} /><strong>튜브</strong></label><span>${state.rig.faces.filter(isTubeFace).length + (state.rig.artShapes ?? []).filter((item) => item.kind === "line").length + derivedLayerItems.filter(({ section }) => section.tubeVisible !== false).length + generatedPeerTubeItems.length + connectionTubeLayerItems.length}</span></div>
+          ${state.rig.faces.filter(isTubeFace).map((item) => `<div class="element-layer-item${item.visible === false ? " is-inactive" : ""}"><input type="checkbox" data-item-face-visible="${escapeHtml(item.id)}" aria-label="${escapeHtml(item.id)} 튜브 활성화"${item.visible === false ? "" : " checked"} /><button type="button" data-stack-face="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button></div>`).join("")}
+          ${(state.rig.artShapes ?? []).filter((item) => item.kind === "line").map((item) => `<div class="element-layer-item${item.visible === false ? " is-inactive" : ""}"><input type="checkbox" data-item-shape-visible="${escapeHtml(item.id)}" aria-label="${escapeHtml(item.id)} 튜브 활성화"${item.visible === false ? "" : " checked"} /><button type="button" data-stack-shape="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button></div>`).join("")}
+          ${derivedLayerItems.filter(({ section }) => section.tubeVisible !== false).map(({ group, section }) => `<div class="element-layer-item${section.visible === false ? " is-inactive" : ""}"><input type="checkbox" data-item-derived-visible="${escapeHtml(section.id)}" data-peer-group-id="${escapeHtml(group.id)}" aria-label="${escapeHtml(section.id)} 튜브 활성화"${section.visible === false ? "" : " checked"} /><button type="button" data-stack-derived-capsule="${escapeHtml(section.id)}" data-peer-group-id="${escapeHtml(group.id)}">${escapeHtml(section.id)}</button></div>`).join("")}
+          ${generatedPeerTubeItems.map((group) => `<div class="element-layer-item${group.tubeVisible === false ? " is-inactive" : ""}"><input type="checkbox" data-item-peer-tube-visible="${escapeHtml(group.id)}" aria-label="${escapeHtml(group.id)} 튜브 활성화"${group.tubeVisible === false ? "" : " checked"} /><button type="button" data-stack-peer-capsule="${escapeHtml(group.id)}">${escapeHtml(group.id)}</button></div>`).join("")}
+          ${connectionTubeLayerItems.map((item) => `<div class="element-layer-item${state.rig.surfaceVisibility?.[item.id] === false ? " is-inactive" : ""}"><input type="checkbox" data-item-surface-visible="${escapeHtml(item.id)}" aria-label="${escapeHtml(item.id)} 튜브 활성화"${state.rig.surfaceVisibility?.[item.id] === false ? "" : " checked"} /><button type="button" data-stack-generated-surface="${escapeHtml(item.id)}" data-owner-face-id="${escapeHtml(item.ownerFaceId)}">${escapeHtml(item.id)}</button></div>`).join("")}
+          ${state.rig.faces.some(isTubeFace) || (state.rig.artShapes ?? []).some((item) => item.kind === "line") || derivedLayerItems.some(({ section }) => section.tubeVisible !== false) || generatedPeerTubeItems.length || connectionTubeLayerItems.length ? "" : `<p class="hint">추가된 튜브가 없습니다.</p>`}
         </section>
         <section class="element-layer-group">
-          <div class="section-heading"><label class="element-layer-toggle"><input type="checkbox" data-element-layer="faces"${elementLayers.faces ? " checked" : ""} /><strong>연결 면 레이어</strong></label><span>${state.rig.faces.length}</span></div>
-          ${state.rig.faces.map((item) => `<div class="element-layer-item"><button type="button" data-stack-face="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button><small>${groupOrder(item.groupId) + state.getFaceLayerOrder(item.id)}</small></div>`).join("")}
+          <div class="section-heading"><label class="element-layer-toggle"><input type="checkbox" data-element-layer="faces"${elementLayers.faces ? " checked" : ""} /><strong>면</strong></label><span>${state.rig.faces.filter((item) => !isTubeFace(item)).length + (state.rig.artShapes ?? []).filter((item) => item.kind !== "sphere" && item.kind !== "line").length}</span></div>
+          ${state.rig.faces.filter((item) => !isTubeFace(item)).map((item) => `<div class="element-layer-item${item.visible === false ? " is-inactive" : ""}"><input type="checkbox" data-item-face-visible="${escapeHtml(item.id)}" aria-label="${escapeHtml(item.id)} 면 활성화"${item.visible === false ? "" : " checked"} /><button type="button" data-stack-face="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button></div>`).join("")}
+          ${(state.rig.artShapes ?? []).filter((item) => item.kind !== "sphere" && item.kind !== "line").map((item) => `<div class="element-layer-item${item.visible === false ? " is-inactive" : ""}"><input type="checkbox" data-item-shape-visible="${escapeHtml(item.id)}" aria-label="${escapeHtml(item.id)} 면 활성화"${item.visible === false ? "" : " checked"} /><button type="button" data-stack-shape="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button></div>`).join("")}
+          ${state.rig.faces.some((item) => !isTubeFace(item)) || (state.rig.artShapes ?? []).some((item) => item.kind !== "sphere" && item.kind !== "line") ? "" : `<p class="hint">추가된 면이 없습니다.</p>`}
         </section>
-        <section class="element-layer-group">
-          <div class="section-heading"><label class="element-layer-toggle"><input type="checkbox" data-element-layer="shapes"${elementLayers.shapes ? " checked" : ""} /><strong>도형 레이어</strong></label><span>${state.rig.artShapes?.length ?? 0}</span></div>
-          ${(state.rig.artShapes ?? []).map((item) => `<div class="element-layer-item"><button type="button" data-stack-shape="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button><small>${groupOrder(item.groupId) + item.layerOrder}</small></div>`).join("") || `<p class="hint">추가된 도형이 없습니다.</p>`}
-        </section>
-      </div>
-      <div class="render-stack-section">
-        <div class="section-heading"><h3>통합 출력 순서</h3><span>앞 → 뒤</span></div>
-        <div class="render-stack-list">
-          ${stackEntries.map((entry) => {
-            const active = entry.type === "shape" ? selectedShapeIds.includes(entry.id)
-              : entry.type === viewState.selectedTarget
-                && (entry.type === "joint" ? entry.id === joint?.id : entry.id === selectedFace.id);
-            const label = entry.type === "joint" ? "관절" : entry.type === "face" ? "면" : "도형";
-            return `<button type="button" class="render-stack-item${active ? " is-active" : ""}" data-stack-${entry.type}="${escapeHtml(entry.id)}">
-              <span class="target-kind is-${entry.type}">${label}</span>
-              <strong>${escapeHtml(entry.id)}</strong>
-              <small>최종 ${entry.order}</small>
-            </button>`;
-          }).join("")}
-        </div>
       </div>
       ${state.rig.groups.length > 0 ? `
         <div class="group-visibility-list">
@@ -478,8 +460,8 @@ export function renderInspector(
               <button type="button" data-select-layer-group="${escapeHtml(group.id)}">선택</button>
             </div>
           `).join("")}
-        </div>` : `<p class="hint">그룹을 추가하면 여러 관절과 면의 표시를 함께 전환할 수 있습니다.</p>`}
-      <p class="hint">그룹은 요소를 함께 표시·숨기는 분류입니다. 겹침은 카메라 깊이를 우선하고, 같은 깊이에서만 각 요소의 레이어 값으로 정합니다.</p>
+        </div>` : `<p class="hint">그룹을 추가하면 여러 구·튜브·면의 표시를 함께 전환할 수 있습니다.</p>`}
+      <p class="hint">구·튜브·면은 원본 생성 방식과 관계없이 실제 출력 표면 종류로 분류합니다. 편집 축은 출력 표면이 아니므로 레이어 목록에 포함하지 않습니다. 겹침은 카메라 깊이를 우선하고, 같은 깊이에서만 각 요소의 레이어 값으로 정합니다.</p>
     </div>`;
 
   const colorPanel = `
@@ -1035,9 +1017,46 @@ export function renderInspector(
   element.querySelectorAll<HTMLInputElement>("[data-element-layer]").forEach((input) => {
     input.addEventListener("change", () => {
       const layer = input.dataset.elementLayer;
-      if (layer === "joints" || layer === "axes" || layer === "faces" || layer === "shapes") {
+      if (layer === "spheres" || layer === "tubes" || layer === "faces") {
         state.setElementLayerVisibility(layer, input.checked);
       }
+    });
+  });
+  element.querySelectorAll<HTMLInputElement>("[data-item-joint-visible]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const jointId = input.dataset.itemJointVisible;
+      if (jointId) state.setJointBodyVisible(jointId, input.checked);
+    });
+  });
+  element.querySelectorAll<HTMLInputElement>("[data-item-face-visible]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const faceId = input.dataset.itemFaceVisible;
+      if (faceId) state.setFaceVisible(faceId, input.checked);
+    });
+  });
+  element.querySelectorAll<HTMLInputElement>("[data-item-shape-visible]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const shapeId = input.dataset.itemShapeVisible;
+      if (shapeId) state.setArtShapeVisible(shapeId, input.checked);
+    });
+  });
+  element.querySelectorAll<HTMLInputElement>("[data-item-derived-visible]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const groupId = input.dataset.peerGroupId;
+      const sectionId = input.dataset.itemDerivedVisible;
+      if (groupId && sectionId) state.setDerivedCapsuleSection(groupId, sectionId, { visible: input.checked });
+    });
+  });
+  element.querySelectorAll<HTMLInputElement>("[data-item-peer-tube-visible]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const groupId = input.dataset.itemPeerTubeVisible;
+      if (groupId) state.setPeerGroupTubeVisible(groupId, input.checked);
+    });
+  });
+  element.querySelectorAll<HTMLInputElement>("[data-item-surface-visible]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const surfaceId = input.dataset.itemSurfaceVisible;
+      if (surfaceId) state.setGeneratedSurfaceVisible(surfaceId, input.checked);
     });
   });
   element.querySelectorAll<HTMLInputElement>("[data-layer-group-visible]").forEach((input) => {
@@ -1112,29 +1131,52 @@ export function renderInspector(
       if (jointId && axisId) setSelection({ jointId, axisId, jointIds: [jointId] });
     });
   });
+  element.querySelectorAll<HTMLButtonElement>("[data-stack-derived-capsule]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const sectionId = button.dataset.stackDerivedCapsule;
+      const groupId = button.dataset.peerGroupId;
+      if (sectionId && groupId) setViewState({
+        selectedTarget: "joint", selectedDerivedCapsuleId: sectionId,
+        selectedPeerGroupId: null, selectedShapeId: null, selectedShapeIds: [], inspectorTab: "layers",
+      });
+    });
+  });
+  element.querySelectorAll<HTMLButtonElement>("[data-stack-peer-capsule]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const groupId = button.dataset.stackPeerCapsule;
+      if (groupId) setViewState({
+        selectedTarget: "joint", selectedPeerGroupId: groupId, selectedDerivedCapsuleId: null,
+        selectedShapeId: null, selectedShapeIds: [], inspectorTab: "layers",
+      });
+    });
+  });
+  element.querySelectorAll<HTMLButtonElement>("[data-stack-generated-surface]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const faceId = button.dataset.ownerFaceId;
+      if (faceId) setViewState({
+        selectedTarget: "face", selectedFaceId: faceId, selectedPeerGroupId: null,
+        selectedDerivedCapsuleId: null, selectedShapeId: null, selectedShapeIds: [], inspectorTab: "layers",
+      });
+    });
+  });
 }
 
 type LayerTarget = "joint" | "face" | "shape";
 
 interface LayerEditorRowOptions {
   type: LayerTarget;
+  label: "구" | "튜브" | "면";
   id: string;
   active: boolean;
   groupOptions: string;
-  layerOrder: number;
-  finalOrder: number;
 }
 
 function renderLayerEditorRow(options: LayerEditorRowOptions): string {
-  const { type, id, active, groupOptions, layerOrder, finalOrder } = options;
-  const label = type === "joint" ? "관절" : type === "face" ? "면" : "도형";
+  const { type, label, id, active, groupOptions } = options;
   return `
     <div class="layer-editor-row${active ? " is-active-target" : ""}">
       <div class="layer-editor-heading"><span class="target-kind is-${type}">${label}</span><strong>${escapeHtml(id)}</strong>${active ? "<em>현재 선택</em>" : ""}</div>
       <select aria-label="선택 ${label} 그룹" data-${type}-group>${groupOptions}</select>
-      <label>레이어 <input type="number" min="-999" max="999" step="1" value="${layerOrder}" data-${type}-layer /></label>
-      <div class="layer-order-equation"><span>${label} 레이어 ${layerOrder}</span><strong>동일 깊이 우선순위 ${finalOrder}</strong></div>
-      <div class="layer-item-actions">${renderLayerStepButtons(type)}</div>
     </div>`;
 }
 

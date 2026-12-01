@@ -109,6 +109,26 @@ test("sphere art shapes render as camera-facing circles", () => {
   assert.doesNotMatch(host.innerHTML, /<ellipse[^>]+data-shape-id="head-base"/);
 });
 
+test("free shapes use the same point, line, and face surface classification", () => {
+  const state = new RigState(createDefaultRig());
+  const line = state.addLine([{ x: 120, y: 120 }, { x: 220, y: 160 }], 12);
+  const circle = state.addCircle(280, 180, 28);
+  const polygon = state.addPolygon([{ x: 340, y: 120 }, { x: 410, y: 150 }, { x: 360, y: 210 }]);
+  const host = { innerHTML: "" } as SVGSVGElement;
+  const viewState: EditorViewState = {
+    outlinesVisible: true, masksEnabled: false, surfaceDebugColorsEnabled: true, selectedFaceId: null,
+    selectedTarget: "joint", inspectorTab: "selection", editBodyProportions: false,
+    activeTool: "select", paintColor: "#000000", paintPaletteId: null,
+  };
+
+  renderSvgEditor(host, state.rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
+
+  assert.match(host.innerHTML, /data-render-surface="shape:head-base" data-render-primitive="point"/);
+  assert.match(host.innerHTML, new RegExp(`data-render-surface="shape:${line}" data-render-primitive="line"`));
+  assert.match(host.innerHTML, new RegExp(`data-render-surface="shape:${circle}" data-render-primitive="face"`));
+  assert.match(host.innerHTML, new RegExp(`data-render-surface="shape:${polygon}" data-render-primitive="face"`));
+});
+
 test("sphere art shapes use camera-space depth when the view rotates", () => {
   const state = new RigState(createDefaultRig());
   const leftId = state.addSphere(200, 300, 30);
@@ -287,19 +307,84 @@ test("thick line segments retain endpoint bindings and interpolate their width",
   assert.deepEqual(validateRig(state.rig), []);
 });
 
-test("joint, axis, face and art-shape layers toggle their categories as a batch", () => {
+test("sphere, tube, and face layers toggle their render primitives as a batch", () => {
   const state = new RigState(createDefaultRig());
   const shape = state.getArtShape(state.addPolygon([{ x: 10, y: 10 }, { x: 90, y: 10 }, { x: 50, y: 90 }]));
-  state.setElementLayerVisibility("joints", false);
-  state.setElementLayerVisibility("axes", false);
+  state.setElementLayerVisibility("spheres", false);
+  state.setElementLayerVisibility("tubes", false);
   state.setElementLayerVisibility("faces", false);
-  state.setElementLayerVisibility("shapes", false);
   state.setArtShapeGroup(shape.id, "head");
   state.setArtShapeLayerOrder(shape.id, 77);
 
-  assert.deepEqual(state.rig.elementLayers, { joints: false, axes: false, faces: false, shapes: false });
+  assert.deepEqual(state.rig.elementLayers, { spheres: false, tubes: false, faces: false });
   assert.equal(shape.groupId, "head");
   assert.equal(shape.layerOrder, 77);
+  assert.deepEqual(validateRig(state.rig), []);
+});
+
+test("legacy source layers migrate and the layer panel groups actual surface primitives", () => {
+  const rig = createDefaultRig();
+  rig.elementLayers = { joints: true, axes: false, faces: true, shapes: true } as typeof rig.elementLayers;
+  const state = new RigState(rig);
+  const lineId = state.addLine([{ x: 10, y: 10 }, { x: 90, y: 90 }], 12);
+  const polygonId = state.addPolygon([{ x: 10, y: 10 }, { x: 90, y: 10 }, { x: 50, y: 90 }]);
+  state.rig.peerGroups.find((group) => group.id === "shoulder-band")!.derivedCapsules!.push({
+    id: "breast-band", parentSectionId: "chest-band", offset: { x: 0, y: -18, z: 16 },
+    negativeDistance: 34, positiveDistance: 34, radius: 24, tubeVisible: false,
+  });
+  state.setJointBodyVisible("left-wrist", false);
+  state.setFaceVisible("left-upper-arm", false);
+  state.setArtShapeVisible(polygonId, false);
+  const element = {
+    innerHTML: "",
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  } as unknown as HTMLElement;
+  const viewState = {
+    outlinesVisible: false, hideSameJointEdges: false, selectedFaceId: "torso",
+    selectedShapeId: null, selectedShapeIds: [], selectedTarget: "joint",
+    inspectorTab: "layers", editBodyProportions: false, moveSelectedIndividually: false,
+    activeTool: "select", paintColor: "#000000", paintPaletteId: null,
+  } as EditorViewState;
+
+  renderInspector(element, state, { jointId: "head", axisId: null, jointIds: ["head"] }, () => {}, viewState, () => {});
+
+  assert.deepEqual(state.rig.elementLayers, { spheres: true, tubes: true, faces: true });
+  assert.match(element.innerHTML, /data-element-layer="spheres"[^>]* checked[^]*<strong>구<\/strong>/);
+  assert.match(element.innerHTML, /data-element-layer="tubes"[^]*<strong>튜브<\/strong>/);
+  assert.match(element.innerHTML, /data-element-layer="faces"[^]*<strong>면<\/strong>/);
+  assert.match(element.innerHTML, new RegExp(`data-stack-shape="${lineId}"`));
+  assert.match(element.innerHTML, new RegExp(`data-stack-shape="${polygonId}"`));
+  assert.match(element.innerHTML, /data-item-face-visible="shoulder-band"[^>]*aria-label="shoulder-band 튜브 활성화"/);
+  assert.doesNotMatch(element.innerHTML, /aria-label="shoulder-band 면 활성화"/);
+  assert.match(element.innerHTML, /data-item-derived-visible="breast-band"[^>]*aria-label="breast-band 구 활성화"/);
+  assert.match(element.innerHTML, /data-item-derived-visible="chest-band"[^>]*aria-label="chest-band 튜브 활성화"/);
+  assert.match(element.innerHTML, /data-item-peer-tube-visible="hip-band"[^>]*aria-label="hip-band 튜브 활성화"/);
+  for (const id of ["shoulder-chest-tube:0", "shoulder-chest-tube:1", "chest-waist-tube:0", "chest-waist-tube:1", "waist-hip-tube:0", "waist-hip-tube:1"]) {
+    assert.match(element.innerHTML, new RegExp(`data-item-surface-visible="${id}"`));
+  }
+  assert.match(element.innerHTML, /data-item-joint-visible="left-wrist"[^>]*aria-label="left-wrist 구 활성화"(?![^>]* checked)/);
+  assert.match(element.innerHTML, /data-item-face-visible="left-upper-arm"[^>]*aria-label="left-upper-arm 튜브 활성화"(?![^>]* checked)/);
+  assert.match(element.innerHTML, new RegExp(`data-item-shape-visible="${polygonId}"[^>]*aria-label="${polygonId} 면 활성화"(?![^>]* checked)`));
+  assert.doesNotMatch(element.innerHTML, /data-element-layer="(?:joints|axes|shapes)"|<strong>(?:관절 레이어|축 가이드 레이어|연결 면 레이어|도형 레이어)<\/strong>/);
+  assert.doesNotMatch(element.innerHTML, /data-(?:joint|face|shape)-layer|통합 출력 순서|동일 깊이 우선순위|최종 \d+/);
+});
+
+test("inactive face and art-shape items stay out of rendered surfaces", () => {
+  const state = new RigState(createDefaultRig());
+  state.setFaceVisible("left-upper-arm", false);
+  state.setArtShapeVisible("head-base", false);
+  const host = { innerHTML: "" } as SVGSVGElement;
+  const viewState = {
+    outlinesVisible: true, masksEnabled: false, selectedFaceId: "torso", selectedTarget: "joint",
+    inspectorTab: "layers", editBodyProportions: false, activeTool: "select",
+    paintColor: "#000000", paintPaletteId: null,
+  } as EditorViewState;
+
+  renderSvgEditor(host, state.rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
+
+  assert.doesNotMatch(host.innerHTML, /data-render-surface="face:left-upper-arm"/);
+  assert.doesNotMatch(host.innerHTML, /data-render-surface="shape:head-base"/);
   assert.deepEqual(validateRig(state.rig), []);
 });
 
@@ -351,6 +436,16 @@ test("overlay paints its own color inside the accumulated shape without shrinkin
   renderSvgEditor(host, state.rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
   assert.match(host.innerHTML, /id="art-composite-overlay-clip-/);
   assert.match(host.innerHTML, new RegExp(`data-shape-id="${base}"[\\s\\S]*mask="url\\(#art-composite-overlay-clip-[^"]+\\)"[\\s\\S]*data-shape-id="${pattern}"`));
+
+  const unmaskedHost = { innerHTML: "" } as SVGSVGElement;
+  renderSvgEditor(unmaskedHost, state.rig, { jointId: null, axisId: null, jointIds: [] }, {
+    ...viewState,
+    masksEnabled: false,
+  });
+  const unmaskedBody = unmaskedHost.innerHTML.match(/<g data-layer="body"[\s\S]*?<g data-layer="editor-guides">/)?.[0] ?? "";
+  assert.doesNotMatch(unmaskedBody, /mask="url\(#/);
+  assert.match(unmaskedBody, new RegExp(`data-shape-id="${base}"`));
+  assert.match(unmaskedBody, new RegExp(`data-shape-id="${pattern}"`));
   assert.equal(state.getArtShape(pattern).compositeMode, "overlay");
   assert.deepEqual(validateRig(state.rig), []);
 });
