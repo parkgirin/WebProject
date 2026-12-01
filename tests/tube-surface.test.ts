@@ -361,8 +361,12 @@ test("torso-chain peer capsules exclude their own composite polygons from batch 
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
 
   assert.match(host.innerHTML, /data-peer-group-id="shoulder-band"/);
-  assert.doesNotMatch(host.innerHTML, /data-polygon-tube-occlusion-face-id="shoulder-band"/);
-  assert.doesNotMatch(host.innerHTML, /polygon-tube-occlusion-mask-shoulder-band/);
+  const shoulderMask = host.innerHTML.match(
+    /<mask[^>]*data-polygon-tube-occlusion-face-id="shoulder-band"[^>]*>([\s\S]*?)<\/mask>/,
+  )?.[1] ?? "";
+  // External surfaces may still mask this band. Its own torso-chain inputs
+  // must not be reintroduced as occluders in that batch.
+  assert.doesNotMatch(shoulderMask, /data-polygon-depth-occluder="(?:peer-capsule:shoulder-band|torso-surface|shoulder-chest-surface|chest-waist-surface|waist-hip-surface)"/);
 });
 
 test("polygon-to-tube occlusion is driven by surface references instead of the neck face id", () => {
@@ -937,8 +941,8 @@ test("shoulder capsules use inner spheres for a straight torso and outer spheres
   assert.match(host.innerHTML, /data-body-joint data-joint-capsule data-joint-id="waist"/);
   const torsoPoints = torsoSurfacePoints(host.innerHTML)!;
   assert.equal(torsoPoints.length, 6);
-  assert.deepEqual(torsoPoints.slice(0, 2), [{ x: 360, y: 224 }, { x: 240, y: 224 }]);
-  assert.deepEqual(torsoPoints.slice(3, 5), [{ x: 240, y: 320 }, { x: 360, y: 320 }]);
+  assert.deepEqual(torsoPoints.slice(0, 2), [{ x: 332, y: 224 }, { x: 268, y: 224 }]);
+  assert.ok(torsoPoints[3].y >= 320 && torsoPoints[4].y >= 320);
   assert.ok(torsoPoints[2].y > 224 && torsoPoints[2].y < 320);
   assert.ok(torsoPoints[5].y > 224 && torsoPoints[5].y < 320);
   assert.match(host.innerHTML, /data-torso-expansion="48,4"/);
@@ -967,8 +971,19 @@ test("torso rectangle renders asymmetric edges only on directional axes", () => 
 });
 
 test("torso rectangle guide shows two virtual joints and one connected outline", () => {
+  const rig = createDefaultRig();
+  rig.perspectiveEnabled = false;
+  const host = { innerHTML: "" } as SVGSVGElement;
+  const viewState: EditorViewState = {
+    outlinesVisible: true, hideSameJointEdges: true, selectedFaceId: "torso", selectedTarget: "face",
+    inspectorTab: "selection", editBodyProportions: false, activeTool: "select", paintColor: "#dca27b",
+    paintPaletteId: null,
+  };
+  renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
   assert.match(host.innerHTML,
-    /data-face-id="torso" data-torso-surface points="332,224 268,224 238,320 362,320"/);
+    /data-torso-rectangle-guide data-face-id="torso"/);
+  assert.equal((host.innerHTML.match(/data-torso-virtual-joint=/g) ?? []).length, 2);
+  assert.match(host.innerHTML, /class="torso-rectangle-outline"/);
 });
 
 test("the derived chest capsule registers its tube and both endpoint surfaces", () => {

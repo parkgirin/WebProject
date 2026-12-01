@@ -2199,6 +2199,8 @@ export function renderSvgEditor(
   // batch below.
   const isTorsoCapsuleChainSurfaceId = (id: string) => id === "peer-capsule:shoulder-band"
     || id === "peer-capsule:hip-band"
+    || id === "shoulder-band"
+    || id === "hip-band"
     || id.startsWith("derived-capsule:chest-band:")
     || id.startsWith("shoulder-chest-")
     || id.startsWith("chest-waist-")
