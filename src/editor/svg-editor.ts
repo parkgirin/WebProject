@@ -1508,7 +1508,9 @@ export function renderSvgEditor(
       .map(([start, end]) => exposedSegmentPath(start, end, connectedTubeSurfaces))
       .filter(Boolean)
       .join(" ");
-    if (outlinePath && group.id !== "shoulder-band") peerCapsuleOutlineRecords.push({
+    // Torso peer bands share one composed outer contour.  Emitting either
+    // band's own outline here would redraw a seam after the batch masks.
+    if (outlinePath && group.id !== "shoulder-band" && group.id !== "hip-band") peerCapsuleOutlineRecords.push({
       id: group.id,
       groupId,
       order: surface.order + 0.01,
@@ -2191,11 +2193,30 @@ export function renderSvgEditor(
   // Procedural polygon patches participate in the same local-depth rule as
   // spheres and tubes. This removes the former neck-only 2D outline mask and
   // also lets arms or legs pass correctly in front of or behind the torso.
+  // The torso capsule chain is one composite body: its registered pieces are
+  // unmasked inputs to this batch, not independent occluders of one another.
+  // They may still be hidden by an external limb or shape through the same
+  // batch below.
+  const isTorsoCapsuleChainSurfaceId = (id: string) => id === "peer-capsule:shoulder-band"
+    || id === "peer-capsule:hip-band"
+    || id.startsWith("derived-capsule:chest-band:")
+    || id.startsWith("shoulder-chest-")
+    || id.startsWith("chest-waist-")
+    || id.startsWith("waist-hip-")
+    || id === "torso-surface"
+    || id === "shoulder-chest-surface"
+    || id === "chest-waist-surface"
+    || id === "waist-hip-surface";
+  const isTorsoCapsuleChainTube = (surface: TubeSurface) =>
+    isTorsoCapsuleChainSurfaceId(surface.id)
+    || surface.peerGroupId === "shoulder-band"
+    || surface.peerGroupId === "hip-band";
   const polygonTubeOcclusionMaskIds = new Map<string, string>();
   const polygonTubeOcclusionMaskDefs: string[] = [];
   for (const target of limbSurfaces) {
     const occlusionPolygons: Array<{ id: string; points: Point[]; region?: "end-cap" }> = [];
     for (const candidate of connectionSurfaceOccluders) {
+      if (isTorsoCapsuleChainTube(target) && isTorsoCapsuleChainSurfaceId(candidate.id)) continue;
       const polygon: PolygonRenderSurface = {
         kind: "polygon",
         id: candidate.id,

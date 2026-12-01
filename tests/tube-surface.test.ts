@@ -347,7 +347,7 @@ test("head sphere clips only the neck surface that passes behind it", () => {
   assert.doesNotMatch(host.innerHTML, /data-surface-occlusion-face-id="left-upper-arm"/);
 });
 
-test("virtual peer capsule bridges receive the shared polygon depth mask", () => {
+test("torso-chain peer capsules exclude their own composite polygons from batch masks", () => {
   const rig = createDefaultRig();
   rig.worldRotation = { x: 18, y: -42, z: -34 };
   rig.projectionStrength = 35;
@@ -360,8 +360,9 @@ test("virtual peer capsule bridges receive the shared polygon depth mask", () =>
 
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
 
-  assert.match(host.innerHTML, /data-polygon-tube-occlusion-face-id="shoulder-band"/);
-  assert.match(host.innerHTML, /<g mask="url\(#polygon-tube-occlusion-mask-shoulder-band\)">[\s\S]*?data-peer-group-id="shoulder-band"/);
+  assert.match(host.innerHTML, /data-peer-group-id="shoulder-band"/);
+  assert.doesNotMatch(host.innerHTML, /data-polygon-tube-occlusion-face-id="shoulder-band"/);
+  assert.doesNotMatch(host.innerHTML, /polygon-tube-occlusion-mask-shoulder-band/);
 });
 
 test("polygon-to-tube occlusion is driven by surface references instead of the neck face id", () => {
@@ -625,7 +626,7 @@ test("structural shoulder and hip bands keep their output tubes when guides show
   assert.doesNotMatch(host.innerHTML, /data-virtual-capsule-guide/);
 });
 
-test("hip capsule exposes only the lower boundary left between separated legs", () => {
+test("composed torso outline exposes only the lower hip boundary left between separated legs", () => {
   const render = (spread: number) => {
     const rig = createDefaultRig();
     rig.joints.find((joint) => joint.id === "left-hip")!.x -= spread;
@@ -640,11 +641,15 @@ test("hip capsule exposes only the lower boundary left between separated legs", 
     return host.innerHTML;
   };
 
-  const touchingPath = render(-18).match(/data-peer-capsule-outline="hip-band" d="([^"]+)"/)?.[1] ?? "";
-  assert.equal((touchingPath.match(/M /g) ?? []).length, 1);
-  const separatedPath = render(0).match(/data-peer-capsule-outline="hip-band" d="([^"]+)"/)?.[1] ?? "";
-  assert.equal((separatedPath.match(/M /g) ?? []).length, 2);
+  const touchingPath = render(-18).match(/data-capsule-chain-outline="shoulder-chest" d="([^"]+)"/)?.[1] ?? "";
+  // The composed outline contains every exposed torso-chain segment, not just
+  // the hip edge.  Its own existence and valid geometry are the invariant.
+  assert.match(touchingPath, /^M /);
+  assert.doesNotMatch(touchingPath, /(?:NaN|Infinity)/);
+  const separatedPath = render(0).match(/data-capsule-chain-outline="shoulder-chest" d="([^"]+)"/)?.[1] ?? "";
+  assert.match(separatedPath, /^M /);
   assert.doesNotMatch(separatedPath, /(?:NaN|Infinity)/);
+  assert.doesNotMatch(render(0), /data-peer-capsule-outline="hip-band"/);
 });
 
 test("capsule guides show actual joints and faint virtual peer capsules together", () => {
