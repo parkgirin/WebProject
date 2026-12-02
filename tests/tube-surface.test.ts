@@ -4,6 +4,7 @@ import test from "node:test";
 import { createDefaultRig } from "../src/rig/default-rig.ts";
 import { renderSvgEditor } from "../src/editor/svg-editor.ts";
 import type { EditorViewState } from "../src/editor/types.ts";
+import { applyArmsDownPose } from "../src/presets/pose-presets.ts";
 import { getCameraFacingLimbSurface, getJointTubeSurface, getJointViewRadius, getJointWorldTransform, getProjectedCircleConnectionSurface, getProjectedTubeGeometry, PROJECTION_ORIGIN, projectPoint, projectSphereCircle } from "../src/rig/geometry.ts";
 import { RigState } from "../src/rig/rig-state.ts";
 
@@ -206,6 +207,19 @@ test("tube side silhouettes and terminal caps share the same projected 3D rings"
   assert.notEqual(geometry.side[1], geometry.side[2]);
 });
 
+test("tube section sample identities do not rotate with the camera", () => {
+  const rig = createDefaultRig();
+  rig.perspectiveEnabled = false;
+  const start = { x: 300, y: 300, z: 0 };
+  const end = { x: 300, y: 300, z: 100 };
+  rig.viewYRotation = -1;
+  const before = getProjectedTubeGeometry(rig, start, end, 20, 20)!.startSection[0];
+  rig.viewYRotation = 1;
+  const after = getProjectedTubeGeometry(rig, start, end, 20, 20)!.startSection[0];
+
+  assert.ok(Math.hypot(after.x - before.x, after.y - before.y) < 5);
+});
+
 test("bent legs retain camera-exposed inner outlines on every limb segment", () => {
   const rig = createDefaultRig();
   const leftKnee = rig.joints.find((joint) => joint.id === "left-knee")!;
@@ -368,8 +382,10 @@ test("the mask toggle keeps complete geometry and disables every mask applicatio
 
   assert.match(masked, /<mask[^>]*data-surface-occlusion-face-id="neck"/);
   assert.match(bodyMarkup(masked), /mask="url\(#(?:surface-occlusion-mask-|polygon-tube-occlusion-mask-)/);
+  assert.match(bodyMarkup(masked), /class="body-composite-fill connection-interior-cover"[^>]*data-connection-coverage/);
   assert.match(bodyMarkup(unmasked), /class="show-outlines show-source-outlines"/);
   assert.doesNotMatch(bodyMarkup(unmasked), /mask="url\(#/);
+  assert.doesNotMatch(bodyMarkup(unmasked), /data-connection-coverage/);
   assert.match(bodyMarkup(unmasked), /class="body-face"[^>]*data-torso-(?:surface|transition|depth-patches)/);
   assert.equal(
     (masked.match(/data-face-id="neck"/g) ?? []).length,
@@ -402,7 +418,7 @@ test("unmasked source geometry stays inspectable from front, side, rear-side, an
     assert.doesNotMatch(body, /mask="url\(#/);
     assert.match(body, /<(?:circle|polygon) class="body-joint"[^>]*data-body-joint/);
     assert.match(body, /class="body-face"[^>]*data-peer-capsule/);
-    assert.match(body, /class="body-face connection-interior-cover"[^>]*data-connection-coverage/);
+    assert.doesNotMatch(body, /data-connection-coverage/);
     assert.match(body, /class="body-face"[^>]*data-torso-(?:surface|transition|depth-patches)/);
     assert.doesNotMatch(body, /(?:NaN|Infinity)/);
   }
@@ -424,6 +440,7 @@ test("surface debug colors expose registered point, line, and face primitives", 
   assert.match(body, /data-render-surface="joint:[^"]+" data-render-primitive="point"/);
   assert.match(body, /data-render-surface="face:[^"]+" data-render-primitive="line"/);
   assert.match(body, /data-render-surface="(?:shoulder-chest|chest-waist|waist-hip)-surface" data-render-primitive="face"/);
+  assert.doesNotMatch(body, /data-connection-coverage/);
 });
 
 test("torso-chain peer capsules exclude their own composite polygons from batch masks", () => {
@@ -837,8 +854,12 @@ test("waist-to-hip surface follows its referenced sections instead of anatomical
 
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
 
-  assert.equal(host.innerHTML.match(/data-face-id="waist-hip" data-waist-hip-surface/g)?.length, 1);
-  assert.equal(host.innerHTML.match(/class="body-face is-selected" data-face-id="waist-hip"/g)?.length, 3);
+  assert.equal(host.innerHTML.match(/data-face-id="waist-hip" data-waist-hip-surface/g)?.length, 4);
+  assert.equal(host.innerHTML.match(/class="body-face is-selected" data-face-id="waist-hip"/g)?.length, 6);
+  assert.match(host.innerHTML, /data-render-patch="waist-hip-center:front:0"/);
+  assert.match(host.innerHTML, /data-render-patch="waist-hip-center:front:1"/);
+  assert.match(host.innerHTML, /data-render-patch="waist-hip-center:back:0"/);
+  assert.match(host.innerHTML, /data-render-patch="waist-hip-center:back:1"/);
   assert.equal(host.innerHTML.match(/data-waist-hip-tube=/g)?.length, 2);
   assert.doesNotMatch(host.innerHTML, /data-waist-hip-outline/);
   assert.match(host.innerHTML, /data-capsule-chain-outline="shoulder-chest"/);
@@ -945,15 +966,89 @@ test("straight body connects equal waist and hip capsules without tapering", () 
 
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
 
-  const centrePoints = host.innerHTML.match(/data-waist-hip-center points="([^"]+)"/)?.[1]
+  const firstTriangle = host.innerHTML.match(/data-waist-hip-center data-render-patch="waist-hip-center:front:0" points="([^"]+)"/)?.[1]
     .split(" ").map((point) => point.split(",").map(Number));
-  assert.ok(centrePoints);
-  // Each centre-patch vertex is moved from its sphere centre toward the
-  // opposing section by one projected radius, covering the tubes' inner seam.
-  assert.ok(centrePoints[0][1] > 320 && centrePoints[1][1] > 320);
-  assert.ok(centrePoints[2][1] < 380 && centrePoints[3][1] < 380);
+  const secondTriangle = host.innerHTML.match(/data-waist-hip-center data-render-patch="waist-hip-center:front:1" points="([^"]+)"/)?.[1]
+    .split(" ").map((point) => point.split(",").map(Number));
+  assert.ok(firstTriangle);
+  assert.ok(secondTriangle);
+  // With a front-facing straight body the two tube-section planes intersect
+  // along the view axis. The fixed 0→2 diagonal therefore produces two
+  // stable triangles over the four projected sphere centres.
+  assert.deepEqual(firstTriangle.map((point) => Math.round(point[1])), [320, 320, 380]);
+  assert.deepEqual(secondTriangle.map((point) => Math.round(point[1])), [320, 380, 380]);
   assert.match(host.innerHTML, /data-waist-hip-tube="0" points="[^"]+"/);
   assert.match(host.innerHTML, /data-waist-hip-tube="1" points="[^"]+"/);
+});
+
+test("connection front and back vertices keep their model identity through a side view", () => {
+  const patchPoint = (markup: string, side: "front" | "back") => {
+    const value = markup.match(new RegExp(`data-render-patch="waist-hip-center:${side}:0" points="([^"]+)"`))?.[1];
+    assert.ok(value);
+    const [x, y] = value.split(" ")[0].split(",").map(Number);
+    return { x, y };
+  };
+  const renderAt = (angle: number) => {
+    const rig = createDefaultRig();
+    rig.perspectiveEnabled = false;
+    rig.viewYRotation = angle;
+    const host = { innerHTML: "" } as SVGSVGElement;
+    const viewState: EditorViewState = {
+      outlinesVisible: true, hideSameJointEdges: true, selectedFaceId: null, selectedTarget: "joint",
+      inspectorTab: "selection", editBodyProportions: false, activeTool: "select", paintColor: "#dca27b",
+      paintPaletteId: null,
+    };
+    renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
+    return {
+      front: patchPoint(host.innerHTML, "front"),
+      back: patchPoint(host.innerHTML, "back"),
+    };
+  };
+
+  const before = renderAt(89);
+  const after = renderAt(91);
+  assert.ok(before.front.x > before.back.x);
+  assert.ok(after.front.x > after.back.x);
+  assert.ok(Math.abs(before.front.x - after.front.x) < 5);
+});
+
+test("torso connection sheets keep fixed triangle topology through a full render sweep", () => {
+  const angles = [0, 45, 89, 90, 91, 180, 240, 270];
+  const maskedCheckAngles = new Set([0, 90, 240, 270]);
+  const surfaceIds = ["shoulder-chest-center", "chest-waist-center", "waist-hip-center"];
+  const rigs = [createDefaultRig(), (() => {
+    const state = new RigState(createDefaultRig());
+    applyArmsDownPose(state);
+    return state.rig;
+  })()];
+  for (const rig of rigs) {
+    rig.perspectiveEnabled = false;
+    for (const angle of angles) {
+      rig.viewYRotation = angle;
+      for (const masksEnabled of maskedCheckAngles.has(angle) ? [false, true] : [false]) {
+        const host = { innerHTML: "" } as SVGSVGElement;
+        const viewState: EditorViewState = {
+          outlinesVisible: true, hideSameJointEdges: true, masksEnabled,
+          selectedFaceId: null, selectedTarget: "joint", inspectorTab: "selection",
+          editBodyProportions: false, activeTool: "select", paintColor: "#dca27b", paintPaletteId: null,
+        };
+        renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
+        assert.doesNotMatch(host.innerHTML, /(?:NaN|Infinity)/, `invalid coordinate at ${angle}°`);
+        for (const surfaceId of surfaceIds) {
+          for (const side of ["front", "back"] as const) {
+            for (const triangle of [0, 1] as const) {
+              const pattern = new RegExp(`data-render-patch="${surfaceId}:${side}:${triangle}" points="([^"]+)"`, "g");
+              const matches = [...host.innerHTML.matchAll(pattern)];
+              assert.equal(matches.length, 1, `${surfaceId}:${side}:${triangle} at ${angle}°`);
+              const points = matches[0][1].split(" ").map((value) => value.split(",").map(Number));
+              assert.equal(points.length, 3);
+              assert.ok(points.flat().every(Number.isFinite));
+            }
+          }
+        }
+      }
+    }
+  }
 });
 
 test("straight torso keeps its narrowed shoulder connection centered through a Y-axis turn", () => {
@@ -1090,9 +1185,17 @@ test("the derived chest capsule registers its tube and both endpoint surfaces", 
   assert.match(host.innerHTML, /data-chest-waist-tube="0"/);
   assert.match(host.innerHTML, /data-chest-waist-tube="1"/);
   assert.match(host.innerHTML, /data-chest-waist-surface/);
-  assert.match(host.innerHTML, /data-connection-interior-mask="shoulder-chest-surface"/);
-  assert.match(host.innerHTML, /data-connection-interior-mask="chest-waist-surface"/);
-  assert.match(host.innerHTML, /data-connection-interior-mask="waist-hip-surface"/);
+  for (const [tubeId, surfaceId] of [
+    ["shoulder-chest-tube:0", "shoulder-chest-surface"],
+    ["chest-waist-tube:0", "chest-waist-surface"],
+    ["waist-hip-tube:0", "waist-hip-surface"],
+  ]) {
+    const mask = host.innerHTML.match(
+      new RegExp(`<mask[^>]*data-polygon-tube-occlusion-face-id="${tubeId}"[^>]*>([\\s\\S]*?)<\\/mask>`),
+    )?.[1] ?? "";
+    assert.match(mask, new RegExp(`data-polygon-depth-occluder="${surfaceId}"`));
+  }
+  assert.doesNotMatch(host.innerHTML, /data-connection-interior-mask/);
   assert.match(host.innerHTML, /data-connection-coverage="shoulder-chest-surface" points="[^"]+"/);
   assert.match(host.innerHTML, /data-connection-coverage="chest-waist-surface" points="[^"]+"/);
   assert.match(host.innerHTML, /data-connection-coverage="waist-hip-surface" points="[^"]+"/);

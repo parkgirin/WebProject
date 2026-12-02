@@ -428,6 +428,7 @@ button, input { font: inherit; }
 .show-surface-debug-colors [data-render-primitive="line"] :is(.body-joint, .body-face, .body-art-shape) { fill: #f6ae2d !important; }
 .show-surface-debug-colors [data-render-primitive="line"] .body-art-line { stroke: #f6ae2d !important; }
 .show-surface-debug-colors [data-render-primitive="face"] :is(.body-joint, .body-face, .body-art-shape) { fill: #72c472 !important; }
+.show-surface-debug-colors .body-composite-fill { display: none; }
 .hide-sphere-layer [data-render-primitive="point"],
 .hide-tube-layer [data-render-primitive="line"],
 .hide-face-layer [data-render-primitive="face"] { display: none; }

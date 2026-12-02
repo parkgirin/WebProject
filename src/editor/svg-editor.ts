@@ -258,7 +258,13 @@ export function renderSvgEditor(
     const outline = surface.kind === "tube"
       ? `<path class="body-face-outline"${outlineAttributes} d="${connectionOutlinePath(surface.points, options.outlineLayout ?? "limb")}"${outlineMask} />`
       : options.outline === false ? "" : `<polygon class="body-face-outline"${outlineAttributes} points="${points}"${outlineMask} />`;
-    const sideMarkup = `<polygon class="${fillClass}"${fillAttributes} points="${points}" fill="${fill}" />${options.outline === false ? "" : `
+    const polygonFill = surface.kind === "polygon" && surface.renderPatches
+      ? [...surface.patches]
+        .sort((first, second) => first.depth - second.depth)
+        .map((patch) => `<polygon class="${fillClass}"${fillAttributes} data-render-patch="${escapeXml(patch.id)}" points="${patch.points.map((point) => `${point.x},${point.y}`).join(" ")}" fill="${fill}" />`)
+        .join("")
+      : `<polygon class="${fillClass}"${fillAttributes} points="${points}" fill="${fill}" />`;
+    const sideMarkup = `${polygonFill}${options.outline === false ? "" : `
       ${outline}`}`;
     if (surface.kind !== "tube") return sideMarkup;
     const sideDepth = (surface.startDepth + surface.endDepth) / 2;
@@ -370,22 +376,6 @@ export function renderSvgEditor(
     shoulderCenter: Point;
     chestCenter: Point;
   } | null = null;
-  const capsuleSupportSample = (circles: readonly ProjectedCircle[], normal: Point, direction: -1 | 1) => {
-    const index = circles.reduce((selectedIndex, candidate, candidateIndex) => {
-      const selected = circles[selectedIndex];
-      const selectedScore = direction * (selected.center.x * normal.x + selected.center.y * normal.y) + selected.radius;
-      const candidateScore = direction * (candidate.center.x * normal.x + candidate.center.y * normal.y) + candidate.radius;
-      return candidateScore > selectedScore ? candidateIndex : selectedIndex;
-    }, 0);
-    const circle = circles[index];
-    return {
-      index,
-      point: {
-        x: circle.center.x + normal.x * circle.radius * direction,
-        y: circle.center.y + normal.y * circle.radius * direction,
-      },
-    };
-  };
   // A face meets each sphere at the point reached by travelling from that
   // sphere's centre toward the face centre by one projected radius. These
   // four contact points, in boundary order, define the face polygon.
@@ -401,6 +391,138 @@ export function renderSvgEditor(
       return length > 1e-9
         ? { x: circle.center.x + dx / length * circle.radius, y: circle.center.y + dy / length * circle.radius }
         : circle.center;
+    });
+  };
+  type SectionContact = {
+    front: { point: Point; depth: number };
+    back: { point: Point; depth: number };
+  };
+  const normalizedVector = (value: Point3): Point3 | null => {
+    const length = Math.hypot(value.x, value.y, value.z);
+    return length > 1e-9
+      ? { x: value.x / length, y: value.y / length, z: value.z / length }
+      : null;
+  };
+  const normalizedAxis = (start: Point3, end: Point3): Point3 | null => {
+    return normalizedVector({ x: end.x - start.x, y: end.y - start.y, z: end.z - start.z });
+  };
+  const crossAxes = (first: Point3, second: Point3): Point3 => ({
+    x: first.y * second.z - first.z * second.y,
+    y: first.z * second.x - first.x * second.z,
+    z: first.x * second.y - first.y * second.x,
+  });
+  const midpoint3 = (first: Point3, second: Point3): Point3 => ({
+    x: (first.x + second.x) / 2,
+    y: (first.y + second.y) / 2,
+    z: (first.z + second.z) / 2,
+  });
+  const connectionFrontAxis = (
+    sectionAxis: Point3 | null,
+    sectionStart: Point3,
+    sectionEnd: Point3,
+  ): Point3 | null => {
+    const lengthAxis = normalizedAxis(sectionStart, sectionEnd);
+    return sectionAxis && lengthAxis ? normalizedVector(crossAxes(sectionAxis, lengthAxis)) : null;
+  };
+  // Two tube sections meeting at one sphere are great circles whose plane
+  // normals are the tube axes. Their two shared points are therefore the
+  // antipodal sphere points along cross(axisA, axisB). Computing them in 3D
+  // keeps the connection stable while the camera rotates.
+  const tubeSectionContact = (
+    center: Point3,
+    radius: number,
+    firstAxis: Point3 | null,
+    secondAxis: Point3 | null,
+    frontAxis: Point3 | null,
+  ): SectionContact | null => {
+    if (!firstAxis || !secondAxis || !frontAxis) return null;
+    let unit = normalizedVector(crossAxes(firstAxis, secondAxis));
+    if (!unit) return null;
+    if (unit.x * frontAxis.x + unit.y * frontAxis.y + unit.z * frontAxis.z < 0) {
+      unit = { x: -unit.x, y: -unit.y, z: -unit.z };
+    }
+    const candidate = (side: -1 | 1) => {
+      const modelPoint: Point3 = {
+        x: center.x + unit.x * radius * side,
+        y: center.y + unit.y * radius * side,
+        z: center.z + unit.z * radius * side,
+      };
+      return {
+        point: projectPoint(rig, modelPoint, modelPoint.z),
+        depth: getCameraZ(rig, modelPoint, modelPoint.z),
+      };
+    };
+    return { front: candidate(1), back: candidate(-1) };
+  };
+  const sectionConnectionGeometry = (
+    id: string,
+    contacts: readonly (SectionContact | null)[],
+  ): Pick<PolygonRenderSurface, "points" | "patches" | "bounds" | "renderPatches"> | null => {
+    if (contacts.some((contact) => !contact)) return null;
+    const resolved = contacts as SectionContact[];
+    const frontPoints = resolved.map((contact) => contact.front.point);
+    const backPoints = resolved.map((contact) => contact.back.point);
+    const frontDepths = resolved.map((contact) => contact.front.depth);
+    const backDepths = resolved.map((contact) => contact.back.depth);
+    // A non-planar quad has no unique plane. Keep one model-topology diagonal
+    // (0 -> 2) and paint the same two triangles used by depth interpolation,
+    // so SVG fill and occlusion cannot disagree when the sheet twists.
+    const sheetPatches = (side: "front" | "back", points: Point[], depths: number[]) => (
+      [[0, 1, 2], [0, 2, 3]] as const
+    ).map((indices, index) => {
+      const patchPoints = indices.map((pointIndex) => points[pointIndex]);
+      const patchDepths = indices.map((pointIndex) => depths[pointIndex]);
+      return {
+        id: `${id}:${side}:${index}`,
+        points: patchPoints,
+        depths: patchDepths,
+        depth: patchDepths.reduce((sum, depth) => sum + depth, 0) / patchDepths.length,
+      };
+    });
+    const points = getOuterPoints([...frontPoints, ...backPoints]);
+    return {
+      points,
+      patches: [...sheetPatches("back", backPoints, backDepths), ...sheetPatches("front", frontPoints, frontDepths)],
+      bounds: boundsOf(points),
+      renderPatches: true,
+    };
+  };
+  const frontConnectionPatches = (
+    id: string,
+    points: readonly Point[],
+    boundaries: readonly { circle: ProjectedCircle; centerDepth: number; radius: number }[],
+  ): PolygonRenderSurface["patches"] => {
+    if (points.length < 3 || boundaries.length !== points.length) return [];
+    const center = points.reduce((sum, point) => ({
+      x: sum.x + point.x / points.length,
+      y: sum.y + point.y / points.length,
+    }), { x: 0, y: 0 });
+    const boundaryDepths = points.map((point, index) => {
+      const boundary = boundaries[index];
+      const normalized = Math.hypot(
+        point.x - boundary.circle.center.x,
+        point.y - boundary.circle.center.y,
+      ) / Math.max(boundary.circle.radius, 1e-9);
+      return boundary.centerDepth
+        + boundary.radius * Math.sqrt(Math.max(0, 1 - normalized * normalized));
+    });
+    // The face is a camera-facing skin proxy, not a physical mesh. Its centre
+    // follows the surrounding front hemispheres while its boundary meets the
+    // sphere/tube contact depths exactly. A tiny bias resolves equal-depth
+    // joins in favour of the skin without visibly moving the geometry.
+    const centerDepth = boundaries.reduce(
+      (sum, boundary) => sum + (boundary.centerDepth + boundary.radius) / boundaries.length,
+      0,
+    ) + 1e-4;
+    return points.map((point, index) => {
+      const next = (index + 1) % points.length;
+      const depths = [boundaryDepths[index] + 1e-4, boundaryDepths[next] + 1e-4, centerDepth];
+      return {
+        id: `${id}:front:${index}`,
+        points: [point, points[next], center],
+        depths,
+        depth: depths.reduce((sum, value) => sum + value, 0) / depths.length,
+      };
     });
   };
   const renderedDepthOf = (jointId: string) => {
@@ -547,12 +669,10 @@ export function renderSvgEditor(
     return registerSurface(surface) as PolygonRenderSurface;
   };
   const registeredConnectionSurfaces = new Map<string, PolygonRenderSurface>();
-  const connectionInteriorMaskId = (surfaceId: string) => `connection-interior-mask-${surfaceId}`;
-  // A centre face is authored from its four sphere contact points.  Its
-  // visible fill must nevertheless cover the two registered side tubes as a
-  // single closed region; otherwise the unused corners of the tube quads
-  // expose the canvas between the contact points.  This is a paint-only
-  // coverage hull owned by the registered face, not another drawable unit.
+  // A centre face is authored from its four sphere contact points. Final 2D
+  // composition may additionally need a broad backing fill so unused tube
+  // corners cannot expose the canvas. This hull is not a registered face:
+  // raw/source inspection must show only the real face and tube surfaces.
   const connectionCoveragePoints = (surfaceId: string): Point[] => {
     const surface = registeredConnectionSurfaces.get(surfaceId);
     if (!surface) return [];
@@ -561,6 +681,11 @@ export function renderSvgEditor(
       .filter((tube) => tube.id.startsWith(tubePrefix))
       .flatMap((tube) => tube.points);
     return getOuterPoints([...surface.points, ...tubePoints]);
+  };
+  const connectionInteriorCoverMarkup = (surfaceId: string, fill: string): string => {
+    if (!masksEnabled) return "";
+    const points = connectionCoveragePoints(surfaceId).map((point) => `${point.x},${point.y}`).join(" ");
+    return `<polygon class="body-composite-fill connection-interior-cover" data-connection-coverage="${escapeXml(surfaceId)}" points="${points}" fill="${fill}" />`;
   };
   const isBodyAttachmentSphere = (surface: SphereRenderSurface) => surface.source === "shape"
     && bodyAttachmentShapeIds.has(surface.sourceId);
@@ -1045,15 +1170,39 @@ export function renderSvgEditor(
             const shoulderCircles = shoulderPoints.map((point, index) =>
               projectSphereCircle(rig, point, point.z, bodyRadiusOf(index === 0 ? left.id : right.id)));
             const chestCircles = chestPoints.map((point) => projectSphereCircle(rig, point, point.z, section.radius));
-            const points = faceContactPoints([
+            const fallbackPoints = faceContactPoints([
               shoulderCircles[0], shoulderCircles[1], chestCircles[1], chestCircles[0],
             ]);
             const depth = (renderedDepthOf(left.id) + renderedDepthOf(right.id)
               + geometry.startCenterDepth + geometry.endCenterDepth) / 4;
+            const fallbackPatches = frontConnectionPatches("shoulder-chest-center", fallbackPoints, [
+              { circle: shoulderCircles[0], centerDepth: renderedDepthOf(left.id), radius: bodyRadiusOf(left.id) },
+              { circle: shoulderCircles[1], centerDepth: renderedDepthOf(right.id), radius: bodyRadiusOf(right.id) },
+              { circle: chestCircles[1], centerDepth: geometry.endCenterDepth, radius: section.radius },
+              { circle: chestCircles[0], centerDepth: geometry.startCenterDepth, radius: section.radius },
+            ]);
+            const shoulderAxis = normalizedAxis(shoulderPoints[0], shoulderPoints[1]);
+            const sideAxes = shoulderPoints.map((point, index) => normalizedAxis(point, chestPoints[index]));
+            const shoulderChestFront = connectionFrontAxis(
+              shoulderAxis,
+              midpoint3(shoulderPoints[0], shoulderPoints[1]),
+              midpoint3(chestPoints[0], chestPoints[1]),
+            );
+            const sectionGeometry = sectionConnectionGeometry("shoulder-chest-center", [
+              tubeSectionContact(shoulderPoints[0], bodyRadiusOf(left.id), shoulderAxis, sideAxes[0], shoulderChestFront),
+              tubeSectionContact(shoulderPoints[1], bodyRadiusOf(right.id), shoulderAxis, sideAxes[1], shoulderChestFront),
+              tubeSectionContact(chestPoints[1], section.radius, geometry.axis, sideAxes[1], shoulderChestFront),
+              tubeSectionContact(chestPoints[0], section.radius, geometry.axis, sideAxes[0], shoulderChestFront),
+            ]);
             const surface: PolygonRenderSurface = {
-              kind: "polygon", id: "shoulder-chest-surface", points,
-              patches: [{ id: "shoulder-chest-center", points, depth }],
-              bounds: boundsOf(points), jointIds: [left.id, right.id],
+              kind: "polygon", id: "shoulder-chest-surface",
+              ...(sectionGeometry ?? {
+                points: fallbackPoints,
+                patches: fallbackPatches.length
+                  ? fallbackPatches : [{ id: "shoulder-chest-center", points: fallbackPoints, depth }],
+                bounds: boundsOf(fallbackPoints),
+              }),
+              jointIds: [left.id, right.id],
               // Paint the centre before the side tubes so their outlines
               // remain the visible boundary of the closed connection.
               groupId: torsoFace.groupId, order: getFaceOrder(rig, torsoFace) + .009,
@@ -1079,16 +1228,49 @@ export function renderSvgEditor(
               });
               const waistCircles = waistPoints.map((point, index) =>
                 projectSphereCircle(rig, point, point.z, waistSpheres[index].radius));
-              const waistPoints2d = faceContactPoints([
+              const fallbackWaistPoints = faceContactPoints([
                 chestCircles[0], chestCircles[1], waistCircles[1], waistCircles[0],
               ]);
               const waistDepth = (geometry.startCenterDepth + geometry.endCenterDepth
                 + getCameraZ(rig, waistPoints[0], waistPoints[0].z)
                 + getCameraZ(rig, waistPoints[1], waistPoints[1].z)) / 4;
+              const fallbackWaistPatches = frontConnectionPatches("chest-waist-center", fallbackWaistPoints, [
+                { circle: chestCircles[0], centerDepth: geometry.startCenterDepth, radius: section.radius },
+                { circle: chestCircles[1], centerDepth: geometry.endCenterDepth, radius: section.radius },
+                {
+                  circle: waistCircles[1],
+                  centerDepth: getCameraZ(rig, waistPoints[1], waistPoints[1].z),
+                  radius: waistSpheres[1].radius,
+                },
+                {
+                  circle: waistCircles[0],
+                  centerDepth: getCameraZ(rig, waistPoints[0], waistPoints[0].z),
+                  radius: waistSpheres[0].radius,
+                },
+              ]);
+              const waistAxis = normalizedAxis(waistPoints[0], waistPoints[1]);
+              const waistSideAxes = chestPoints.map((point, index) => normalizedAxis(point, waistPoints[index]));
+              const chestWaistFront = connectionFrontAxis(
+                geometry.axis,
+                midpoint3(chestPoints[0], chestPoints[1]),
+                midpoint3(waistPoints[0], waistPoints[1]),
+              );
+              const waistConnectionGeometry = sectionConnectionGeometry("chest-waist-center", [
+                tubeSectionContact(chestPoints[0], section.radius, geometry.axis, waistSideAxes[0], chestWaistFront),
+                tubeSectionContact(chestPoints[1], section.radius, geometry.axis, waistSideAxes[1], chestWaistFront),
+                tubeSectionContact(waistPoints[1], waistSpheres[1].radius, waistAxis, waistSideAxes[1], chestWaistFront),
+                tubeSectionContact(waistPoints[0], waistSpheres[0].radius, waistAxis, waistSideAxes[0], chestWaistFront),
+              ]);
               const waistSurface: PolygonRenderSurface = {
-                kind: "polygon", id: "chest-waist-surface", points: waistPoints2d,
-                patches: [{ id: "chest-waist-center", points: waistPoints2d, depth: waistDepth }],
-                bounds: boundsOf(waistPoints2d), jointIds: [waist.id],
+                kind: "polygon", id: "chest-waist-surface",
+                ...(waistConnectionGeometry ?? {
+                  points: fallbackWaistPoints,
+                  patches: fallbackWaistPatches.length
+                    ? fallbackWaistPatches
+                    : [{ id: "chest-waist-center", points: fallbackWaistPoints, depth: waistDepth }],
+                  bounds: boundsOf(fallbackWaistPoints),
+                }),
+                jointIds: [waist.id],
                 groupId: torsoFace.groupId, order: getFaceOrder(rig, torsoFace) + .019,
               };
               if (faceVisible(torsoFace)) {
@@ -1135,15 +1317,56 @@ export function renderSvgEditor(
           projectSphereCircle(rig, point, point.z, waistSpheres[index].radius));
         const hipCircles = hipPoints.map((point, index) =>
           projectSphereCircle(rig, point, point.z, bodyRadiusOf(index === 0 ? firstHip.id : secondHip.id)));
-        const points = faceContactPoints([
+        const fallbackPoints = faceContactPoints([
           waistCircles[0], waistCircles[1], hipCircles[1], hipCircles[0],
         ]);
         const depth = [...waistPoints, ...hipPoints].reduce((sum, point) =>
           sum + getCameraZ(rig, point, point.z), 0) / 4;
+        const fallbackPatches = frontConnectionPatches("waist-hip-center", fallbackPoints, [
+          {
+            circle: waistCircles[0],
+            centerDepth: getCameraZ(rig, waistPoints[0], waistPoints[0].z),
+            radius: waistSpheres[0].radius,
+          },
+          {
+            circle: waistCircles[1],
+            centerDepth: getCameraZ(rig, waistPoints[1], waistPoints[1].z),
+            radius: waistSpheres[1].radius,
+          },
+          {
+            circle: hipCircles[1],
+            centerDepth: getCameraZ(rig, hipPoints[1], hipPoints[1].z),
+            radius: bodyRadiusOf(secondHip.id),
+          },
+          {
+            circle: hipCircles[0],
+            centerDepth: getCameraZ(rig, hipPoints[0], hipPoints[0].z),
+            radius: bodyRadiusOf(firstHip.id),
+          },
+        ]);
+        const waistAxis = normalizedAxis(waistPoints[0], waistPoints[1]);
+        const hipAxis = normalizedAxis(hipPoints[0], hipPoints[1]);
+        const sideAxes = waistPoints.map((point, index) => normalizedAxis(point, hipPoints[index]));
+        const waistHipFront = connectionFrontAxis(
+          waistAxis,
+          midpoint3(waistPoints[0], waistPoints[1]),
+          midpoint3(hipPoints[0], hipPoints[1]),
+        );
+        const sectionGeometry = sectionConnectionGeometry("waist-hip-center", [
+          tubeSectionContact(waistPoints[0], waistSpheres[0].radius, waistAxis, sideAxes[0], waistHipFront),
+          tubeSectionContact(waistPoints[1], waistSpheres[1].radius, waistAxis, sideAxes[1], waistHipFront),
+          tubeSectionContact(hipPoints[1], bodyRadiusOf(secondHip.id), hipAxis, sideAxes[1], waistHipFront),
+          tubeSectionContact(hipPoints[0], bodyRadiusOf(firstHip.id), hipAxis, sideAxes[0], waistHipFront),
+        ]);
         const surface: PolygonRenderSurface = {
-          kind: "polygon", id: "waist-hip-surface", points,
-          patches: [{ id: "waist-hip-center", points, depth }],
-          bounds: boundsOf(points), jointIds: [waist.id, firstHip.id, secondHip.id],
+          kind: "polygon", id: "waist-hip-surface",
+          ...(sectionGeometry ?? {
+            points: fallbackPoints,
+            patches: fallbackPatches.length
+              ? fallbackPatches : [{ id: "waist-hip-center", points: fallbackPoints, depth }],
+            bounds: boundsOf(fallbackPoints),
+          }),
+          jointIds: [waist.id, firstHip.id, secondHip.id],
           groupId: face.groupId, order: getFaceOrder(rig, face) + .009,
         };
         if (faceVisible(face)) {
@@ -1493,6 +1716,17 @@ export function renderSvgEditor(
     depth: number;
     id: string;
   }[] = [];
+  const addConnectionSurfaceOccluders = (surface: PolygonRenderSurface) => {
+    connectionSurfaceOccluders.push(...surface.patches.map((patch) => ({
+      points: patch.points,
+      ...(patch.depths ? { depths: patch.depths } : {}),
+      jointIds: surface.jointIds,
+      groupId: surface.groupId,
+      order: surface.order,
+      depth: patch.depth,
+      id: surface.id,
+    })));
+  };
 
   const jointItems = visibleJoints
     .map((joint, index) => {
@@ -1670,8 +1904,6 @@ export function renderSvgEditor(
     const rightCenter = getJointWorldTransform(rig, right.id);
     const waistSpheres = jointCapsuleSpheres(waist.id);
     if (!waistSpheres) return [];
-    const waistCircles = waistSpheres.map(({ center, radius }) =>
-      projectSphereCircle(rig, center, center.z, radius)) as [ProjectedCircle, ProjectedCircle];
     const shoulderMidpoint = {
       x: (leftCenter.x + rightCenter.x) / 2,
       y: (leftCenter.y + rightCenter.y) / 2,
@@ -1682,9 +1914,6 @@ export function renderSvgEditor(
     const connectionX = waistProjected.x - shoulderProjected.x;
     const connectionY = waistProjected.y - shoulderProjected.y;
     const connectionLength = Math.hypot(connectionX, connectionY);
-    const screenNormal = connectionLength > 1e-9
-      ? { x: -connectionY / connectionLength, y: connectionX / connectionLength }
-      : { x: 1, y: 0 };
     // The torso meets the inner edge of each outward shoulder capsule. Those
     // two inset sphere centres form the upper capsule for the connection.
     const shoulderDx = rightCenter.x - leftCenter.x;
@@ -1741,8 +1970,21 @@ export function renderSvgEditor(
     const shoulderPositive = project(shoulderPositive3, shoulderPositive3.z);
     const torsoChestPositive = project(chestPositive3, chestPositive3.z);
     const torsoChestNegative = project(chestNegative3, chestNegative3.z);
-    const waistPositive = capsuleSupportSample(waistCircles, screenNormal, 1);
-    const waistNegative = capsuleSupportSample(waistCircles, screenNormal, -1);
+    const fixedFrontPoint = (sphere: CapsuleSphere) => {
+      const modelPoint: Point3 = {
+        x: sphere.center.x + front.x * sphere.radius,
+        y: sphere.center.y + front.y * sphere.radius,
+        z: sphere.center.z + front.z * sphere.radius,
+      };
+      return {
+        point: project(modelPoint, modelPoint.z),
+        depth: getCameraZ(rig, modelPoint, modelPoint.z),
+      };
+    };
+    // These are model-space front vertices of the two waist spheres. The
+    // previous screen-support query could swap sphere identity at a side view.
+    const waistPositive = fixedFrontPoint(waistSpheres[0]);
+    const waistNegative = fixedFrontPoint(waistSpheres[1]);
     const points = [
       shoulderNegative, shoulderPositive, torsoChestPositive,
       waistPositive.point, waistNegative.point, torsoChestNegative,
@@ -1767,10 +2009,6 @@ export function renderSvgEditor(
     };
     const sectionDepth = (spheres: readonly CapsuleSphere[]) => spheres.reduce((sum, sphere) =>
       sum + getCameraZ(rig, sphere.center, sphere.center.z) + sphere.radius, 0) / spheres.length;
-    const supportDepth = (spheres: readonly CapsuleSphere[], index: number) => {
-      const sphere = spheres[index];
-      return getCameraZ(rig, sphere.center, sphere.center.z);
-    };
     const cornerDepth = (point: Point3) => getCameraZ(rig, point, point.z);
     const shoulderFrontDepth = cornerDepth(shoulderRectangleMidpoint);
     const chestFrontDepth = cornerDepth(chestMidpoint);
@@ -1781,7 +2019,7 @@ export function renderSvgEditor(
         points: [shoulderNegative, shoulderRectangleProjected, chestProjected, waistProjected,
           waistNegative.point, torsoChestNegative],
         depths: [cornerDepth(shoulderNegative3), shoulderFrontDepth,
-          chestFrontDepth, waistFrontDepth, supportDepth(waistSpheres, waistNegative.index),
+          chestFrontDepth, waistFrontDepth, waistNegative.depth,
           cornerDepth(chestNegative3)],
       },
       {
@@ -1789,7 +2027,7 @@ export function renderSvgEditor(
         points: [shoulderRectangleProjected, shoulderPositive, torsoChestPositive, waistPositive.point,
           waistProjected, chestProjected],
         depths: [shoulderFrontDepth, cornerDepth(shoulderPositive3),
-          cornerDepth(chestPositive3), supportDepth(waistSpheres, waistPositive.index),
+          cornerDepth(chestPositive3), waistPositive.depth,
           waistFrontDepth, chestFrontDepth],
       },
     ].map((patch) => ({
@@ -1877,12 +2115,20 @@ export function renderSvgEditor(
     // the two virtual-joint spheres as its real endpoints.
     const hull = getOuterPoints(chestEndpointCircles.flatMap((circle) => sampleCircle(circle)));
     if (hull.length < 3) return [torsoItem];
-    const hullSupport = (direction: -1 | 1) => hull.reduce((selected, point) => (
-      direction * (point.x * screenNormal.x + point.y * screenNormal.y)
-        > direction * (selected.x * screenNormal.x + selected.y * screenNormal.y) ? point : selected
-    ));
-    const chestNegative = hullSupport(-1);
-    const chestPositive = hullSupport(1);
+    // The capsule hull remains a camera-facing silhouette, but face vertices
+    // stay attached to fixed model-space front points on its endpoint spheres.
+    const chestBandNegativeFront3: Point3 = {
+      x: chestEnd.x + front.x * chestSection.radius,
+      y: chestEnd.y + front.y * chestSection.radius,
+      z: chestEnd.z + front.z * chestSection.radius,
+    };
+    const chestBandPositiveFront3: Point3 = {
+      x: chestStart.x + front.x * chestSection.radius,
+      y: chestStart.y + front.y * chestSection.radius,
+      z: chestStart.z + front.z * chestSection.radius,
+    };
+    const chestNegative = project(chestBandNegativeFront3, chestBandNegativeFront3.z);
+    const chestPositive = project(chestBandPositiveFront3, chestBandPositiveFront3.z);
     const lowerPoints = [chestNegative, chestPositive, points[2], points[3]];
     const hullPoints = hull.map((point) => `${point.x},${point.y}`).join(" ");
     const chestSelected = viewState.selectedTarget === "joint" && viewState.selectedDerivedCapsuleId === chestSection.id;
@@ -1905,8 +2151,6 @@ export function renderSvgEditor(
     const shoulderChestTubeItems = [0, 1].flatMap((index) => {
       const surface = registeredConnectionTubes.get(`shoulder-chest-tube:${index}`);
       if (!surface) return [];
-      const interiorMask = registeredConnectionSurfaces.has("shoulder-chest-surface")
-        ? ` mask="url(#${connectionInteriorMaskId("shoulder-chest-surface")})"` : "";
       return [{
         id: surface.id,
         groupId: surface.groupId,
@@ -1915,27 +2159,17 @@ export function renderSvgEditor(
         order: surface.order,
         depth: (surface.startDepth + surface.endDepth) / 2,
         markup: `<g class="body-face-item torso-connection-tube" data-render-surface="${surface.id}" data-render-primitive="${renderPrimitiveOf(surface)}" data-vector-path="${vectorPathKind(surface)}"${tubeOcclusionMaskIds.has(surface.maskKey) ? ` mask="url(#${tubeOcclusionMaskIds.get(surface.maskKey)})"` : ""}>
-          <g${interiorMask}>
-            ${emitRegisteredSurface(surface, { fill: exportColor, fillAttributes: ` data-face-id="${escapeXml(torsoFace.id)}" data-shoulder-chest-tube="${index}"`, outline: false })}
-          </g>
+          ${emitRegisteredSurface(surface, { fill: exportColor, fillAttributes: ` data-face-id="${escapeXml(torsoFace.id)}" data-shoulder-chest-tube="${index}"`, outline: false })}
         </g>`,
       }];
     });
     const shoulderChestSurfaceItem = (() => {
       const surface = registeredConnectionSurfaces.get("shoulder-chest-surface");
       if (!surface) return [];
-      const coveragePoints = connectionCoveragePoints(surface.id).map((point) => `${point.x},${point.y}`).join(" ");
-      const depth = surface.patches[0]?.depth ?? 0;
+      const depth = surfaceDepthRange(surface).max;
       // This uses the same occluder registry as the other procedural
       // polygons, so joint outlines acknowledge the registered centre area.
-      connectionSurfaceOccluders.push({
-        points: surface.points,
-        jointIds: surface.jointIds,
-        groupId: surface.groupId,
-        order: surface.order,
-        depth,
-        id: surface.id,
-      });
+      addConnectionSurfaceOccluders(surface);
       return [{
         id: surface.id,
         groupId: surface.groupId,
@@ -1944,7 +2178,7 @@ export function renderSvgEditor(
         order: surface.order,
         depth,
         markup: `<g class="body-face-item torso-connection-surface" data-render-surface="${surface.id}" data-render-primitive="${renderPrimitiveOf(surface)}" data-vector-path="${vectorPathKind(surface)}">
-          <polygon class="body-face connection-interior-cover" data-connection-coverage="${surface.id}" points="${coveragePoints}" fill="${exportColor}" />
+          ${connectionInteriorCoverMarkup(surface.id, exportColor)}
           ${emitRegisteredSurface(surface, { fill: exportColor, fillAttributes: ` data-face-id="${escapeXml(torsoFace.id)}" data-shoulder-chest-surface`, outline: false })}
         </g>`,
       }];
@@ -1952,8 +2186,6 @@ export function renderSvgEditor(
     const chestWaistTubeItems = [0, 1].flatMap((index) => {
       const surface = registeredConnectionTubes.get(`chest-waist-tube:${index}`);
       if (!surface) return [];
-      const interiorMask = registeredConnectionSurfaces.has("chest-waist-surface")
-        ? ` mask="url(#${connectionInteriorMaskId("chest-waist-surface")})"` : "";
       return [{
         id: surface.id,
         groupId: surface.groupId,
@@ -1962,25 +2194,15 @@ export function renderSvgEditor(
         order: surface.order,
         depth: (surface.startDepth + surface.endDepth) / 2,
         markup: `<g class="body-face-item torso-connection-tube" data-render-surface="${surface.id}" data-render-primitive="${renderPrimitiveOf(surface)}" data-vector-path="${vectorPathKind(surface)}"${tubeOcclusionMaskIds.has(surface.maskKey) ? ` mask="url(#${tubeOcclusionMaskIds.get(surface.maskKey)})"` : ""}>
-          <g${interiorMask}>
-            ${emitRegisteredSurface(surface, { fill: exportColor, fillAttributes: ` data-face-id="${escapeXml(torsoFace.id)}" data-chest-waist-tube="${index}"`, outline: false })}
-          </g>
+          ${emitRegisteredSurface(surface, { fill: exportColor, fillAttributes: ` data-face-id="${escapeXml(torsoFace.id)}" data-chest-waist-tube="${index}"`, outline: false })}
         </g>`,
       }];
     });
     const chestWaistSurfaceItem = (() => {
       const surface = registeredConnectionSurfaces.get("chest-waist-surface");
       if (!surface) return [transition("chest-waist", lowerPoints)];
-      const coveragePoints = connectionCoveragePoints(surface.id).map((point) => `${point.x},${point.y}`).join(" ");
-      const depth = surface.patches[0]?.depth ?? 0;
-      connectionSurfaceOccluders.push({
-        points: surface.points,
-        jointIds: surface.jointIds,
-        groupId: surface.groupId,
-        order: surface.order,
-        depth,
-        id: surface.id,
-      });
+      const depth = surfaceDepthRange(surface).max;
+      addConnectionSurfaceOccluders(surface);
       return [{
         id: surface.id,
         groupId: surface.groupId,
@@ -1989,7 +2211,7 @@ export function renderSvgEditor(
         order: surface.order,
         depth,
         markup: `<g class="body-face-item torso-connection-surface" data-render-surface="${surface.id}" data-render-primitive="${renderPrimitiveOf(surface)}" data-vector-path="${vectorPathKind(surface)}">
-          <polygon class="body-face connection-interior-cover" data-connection-coverage="${surface.id}" points="${coveragePoints}" fill="${exportColor}" />
+          ${connectionInteriorCoverMarkup(surface.id, exportColor)}
           ${emitRegisteredSurface(surface, { fill: exportColor, fillAttributes: ` data-face-id="${escapeXml(torsoFace.id)}" data-chest-waist-surface`, outline: false })}
         </g>`,
       }];
@@ -2190,22 +2412,14 @@ export function renderSvgEditor(
     if (registeredSurface) {
       const exportColor = escapeXml(resolveColor(rig, face.color, face.paletteId));
       const selected = viewState.selectedTarget === "face" && viewState.selectedFaceId === face.id ? " is-selected" : "";
-      const depth = registeredSurface.patches[0]?.depth ?? 0;
-      connectionSurfaceOccluders.push({
-        points: registeredSurface.points,
-        jointIds: registeredSurface.jointIds,
-        groupId: registeredSurface.groupId,
-        order: registeredSurface.order,
-        depth,
-        id: registeredSurface.id,
-      });
+      const depth = surfaceDepthRange(registeredSurface).max;
+      addConnectionSurfaceOccluders(registeredSurface);
       torsoConnectionSurfaces.push({ id: "waist-hip", points: registeredSurface.points });
       const tubeItems = [0, 1].flatMap((index) => {
         const tube = registeredConnectionTubes.get(`waist-hip-tube:${index}`);
         if (!tube) return [];
         // Render the registered geometry directly; depth and SVG output now
         // share the same winding and surface record.
-        const interiorMask = ` mask="url(#${connectionInteriorMaskId("waist-hip-surface")})"`;
         return [{
           id: tube.id,
           groupId: tube.groupId,
@@ -2214,13 +2428,10 @@ export function renderSvgEditor(
           order: tube.order,
           depth: (tube.startDepth + tube.endDepth) / 2,
           markup: `<g class="body-face-item torso-connection-tube" data-render-surface="${tube.id}" data-render-primitive="${renderPrimitiveOf(tube)}" data-vector-path="${vectorPathKind(tube)}"${tubeOcclusionMaskIds.has(tube.maskKey) ? ` mask="url(#${tubeOcclusionMaskIds.get(tube.maskKey)})"` : ""}>
-            <g${interiorMask}>
-              ${emitRegisteredSurface(tube, { fill: exportColor, fillClass: `body-face${selected}`, fillAttributes: ` data-face-id="${escapeXml(face.id)}" data-waist-hip-tube="${index}"`, outline: false })}
-            </g>
+            ${emitRegisteredSurface(tube, { fill: exportColor, fillClass: `body-face${selected}`, fillAttributes: ` data-face-id="${escapeXml(face.id)}" data-waist-hip-tube="${index}"`, outline: false })}
           </g>`,
         }];
       });
-      const coveragePoints = connectionCoveragePoints(registeredSurface.id).map((point) => `${point.x},${point.y}`).join(" ");
       const waistHipChainTubes = [0, 1].flatMap((index) => {
         const tube = registeredConnectionTubes.get(`waist-hip-tube:${index}`);
         return tube ? [{ id: tube.id, points: tube.points }] : [];
@@ -2237,7 +2448,7 @@ export function renderSvgEditor(
         order: registeredSurface.order,
         depth,
         markup: `<g class="body-face-item torso-connection-surface" data-render-surface="${registeredSurface.id}" data-render-primitive="${renderPrimitiveOf(registeredSurface)}" data-vector-path="${vectorPathKind(registeredSurface)}">
-          <polygon class="body-face connection-interior-cover" data-connection-coverage="${registeredSurface.id}" points="${coveragePoints}" fill="${exportColor}" />
+          ${connectionInteriorCoverMarkup(registeredSurface.id, exportColor)}
           ${emitRegisteredSurface(registeredSurface, { fill: exportColor, fillClass: `body-face${selected}`, fillAttributes: ` data-face-id="${escapeXml(face.id)}" data-waist-hip-surface data-waist-hip-center`, outline: false })}
         </g>`,
       }, ...tubeItems];
@@ -2359,12 +2570,18 @@ export function renderSvgEditor(
     isTorsoCapsuleChainSurfaceId(surface.id)
     || surface.peerGroupId === "shoulder-band"
     || surface.peerGroupId === "hip-band";
+  const isBoundaryTubeOfConnectionSurface = (tube: TubeSurface, surfaceId: string) => {
+    if (!surfaceId.endsWith("-surface")) return false;
+    const prefix = surfaceId.replace(/-surface$/, "-tube:");
+    return tube.id.startsWith(prefix);
+  };
   const polygonTubeOcclusionMaskIds = new Map<string, string>();
   const polygonTubeOcclusionMaskDefs: string[] = [];
   for (const target of limbSurfaces) {
     const occlusionPolygons: Array<{ id: string; points: Point[]; region?: "start-cap" | "end-cap" }> = [];
     for (const candidate of connectionSurfaceOccluders) {
-      if (isTorsoCapsuleChainTube(target) && isTorsoCapsuleChainSurfaceId(candidate.id)) continue;
+      if (isTorsoCapsuleChainTube(target) && isTorsoCapsuleChainSurfaceId(candidate.id)
+        && !isBoundaryTubeOfConnectionSurface(target, candidate.id)) continue;
       const polygon: PolygonRenderSurface = {
         kind: "polygon",
         id: candidate.id,
@@ -2737,15 +2954,6 @@ export function renderSvgEditor(
       <rect x="-2000" y="-2000" width="4600" height="4780" fill="#fff" />
     </mask>`);
 
-  // Every registered centre face is also an inverse clip for its two
-  // connection tubes. This removes interior fills and outlines rather than
-  // merely relying on the face's paint order to conceal them.
-  const connectionInteriorMaskDefs = [...registeredConnectionSurfaces.values()]
-    .map((surface) => `<mask id="${escapeXml(connectionInteriorMaskId(surface.id))}" data-connection-interior-mask="${escapeXml(surface.id)}" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="4600" height="4780" mask-type="luminance">
-      <rect x="-2000" y="-2000" width="4600" height="4780" fill="#fff" />
-      <polygon points="${surface.points.map((point) => `${point.x},${point.y}`).join(" ")}" fill="#000" />
-    </mask>`).join("");
-
   const jointOutlineMasks = visibleJoints.map((joint, index) => {
     const jointStack = {
       groupId: joint.groupId,
@@ -2871,13 +3079,19 @@ export function renderSvgEditor(
     const maskId = polygonTubeOcclusionMaskIds.get(groupId);
     return maskId ? { ...item, markup: `<g mask="url(#${maskId})">${item.markup}</g>` } : item;
   });
+  const applyRegisteredPolygonTubeMask = <T extends { id: string; markup: string }>(item: T): T => {
+    const maskId = polygonTubeOcclusionMaskIds.get(item.id);
+    return maskId ? { ...item, markup: `<g mask="url(#${maskId})">${item.markup}</g>` } : item;
+  };
+  const maskedTorsoStripItems = torsoStripItems.map(applyRegisteredPolygonTubeMask);
+  const maskedWaistHipStripItems = waistHipStripItems.map(applyRegisteredPolygonTubeMask);
   const bodyItems = [...jointItems.map((item) => ({ ...item, depth: renderedDepthOf(item.id.slice(6)) })), ...faceItems.map((item) => {
     const face = rig.faces.find((candidate) => `face:${candidate.id}` === item.id)!;
     const jointIds = face.cameraFacingLimb
       ? [face.cameraFacingLimb.startJointId, face.cameraFacingLimb.endJointId]
       : [...new Set(face.vertices.map((vertex) => vertex.jointId))];
     return { ...item, depth: jointIds.reduce((sum, jointId) => sum + renderedDepthOf(jointId), 0) / Math.max(1, jointIds.length) };
-  }), ...maskedPeerCapsuleItems, ...torsoStripItems, ...waistHipStripItems, ...peerCapsuleOutlineItems, ...torsoCapsuleChainOutlineItems,
+  }), ...maskedPeerCapsuleItems, ...maskedTorsoStripItems, ...maskedWaistHipStripItems, ...peerCapsuleOutlineItems, ...torsoCapsuleChainOutlineItems,
   ...maskedSurfaceIntersectionItems, ...shapeItems, ...bridgeItems];
   const renderedBody = bodyItems
     .sort((a, b) => compareItemStackOrder(rig, a, b) || a.id.localeCompare(b.id))
@@ -3126,7 +3340,7 @@ export function renderSvgEditor(
     "",
   );
   host.innerHTML = `
-    <defs data-export-defs>${jointOutlineMasks}${jointBendMasks}${torsoConnectionOutlineMasks}${connectionInteriorMaskDefs}${surfaceOcclusionMaskDefs.join("")}${connectedSphereOutlineMaskDefs.join("")}${tubeCapEndpointMaskDefs.join("")}${tubeOcclusionMaskDefs.join("")}${polygonTubeOcclusionMaskDefs.join("")}${sphereSurfaceOcclusionMaskDefs.join("")}${compositeMaskDefs.join("")}</defs>
+    <defs data-export-defs>${jointOutlineMasks}${jointBendMasks}${torsoConnectionOutlineMasks}${surfaceOcclusionMaskDefs.join("")}${connectedSphereOutlineMaskDefs.join("")}${tubeCapEndpointMaskDefs.join("")}${tubeOcclusionMaskDefs.join("")}${polygonTubeOcclusionMaskDefs.join("")}${sphereSurfaceOcclusionMaskDefs.join("")}${compositeMaskDefs.join("")}</defs>
     <g data-layer="grid">
       ${[80, 200, 320, 440, 560, 680].map((y) => `<line x1="60" y1="${y}" x2="540" y2="${y}" />`).join("")}
       <line x1="300" y1="40" x2="300" y2="740" />

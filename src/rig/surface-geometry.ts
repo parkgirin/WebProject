@@ -82,6 +82,8 @@ export interface PolygonRenderSurface extends SurfaceStack {
   id: string;
   points: Point[];
   patches: PolygonRenderPatch[];
+  /** Paint each depth patch as geometry instead of using only the outer path. */
+  renderPatches?: boolean;
   bounds: SurfaceBounds;
   jointIds: string[];
 }

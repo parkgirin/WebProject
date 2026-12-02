@@ -55,16 +55,18 @@ export interface ProjectedTubeGeometry {
   side: [Point, Point, Point, Point];
 }
 
-function getTubeSectionFrame(rig: Rig, start: Point3, end: Point3): {
+function getTubeSectionFrame(start: Point3, end: Point3): {
   axis: Point3;
   basisU: Point3;
   basisV: Point3;
 } | null {
   const axis = normalizeVector3({ x: end.x - start.x, y: end.y - start.y, z: end.z - start.z });
   if (!axis) return null;
-  const camera = getCameraBasis(rig);
-  const basisU = normalizeVector3(crossVector3(axis, camera.forward))
-    ?? normalizeVector3(crossVector3(axis, camera.up));
+  // Ring samples belong to the model, not the current camera. A camera-based
+  // reference rotated the sample indices whenever the view changed and could
+  // make downstream faces attach to a different point on the same circle.
+  const reference = Math.abs(axis.z) < .9 ? { x: 0, y: 0, z: 1 } : { x: 0, y: 1, z: 0 };
+  const basisU = normalizeVector3(crossVector3(axis, reference));
   if (!basisU) return null;
   const basisV = normalizeVector3(crossVector3(axis, basisU));
   return basisV ? { axis, basisU, basisV } : null;
@@ -83,7 +85,7 @@ export function getProjectedTubeGeometry(
   endRadius: number,
   sides = 32,
 ): ProjectedTubeGeometry | null {
-  const frame = getTubeSectionFrame(rig, start, end);
+  const frame = getTubeSectionFrame(start, end);
   if (!frame || sides < 8) return null;
   const { axis, basisU, basisV } = frame;
   const section = (center: Point3, radius: number) => {
@@ -136,7 +138,14 @@ export function getProjectedTubeGeometry(
       ? { start: current.point, end: next.point }
       : { start: next.point, end: current.point });
   }
-  if (connections.length !== 2) return null;
+  // An end-on tube can project both section centres to the same screen point.
+  // Its two longitudinal silhouette edges then cease to be unique, but the
+  // model tube, both rings and their depths still exist. Keep a stable
+  // degenerate side quad instead of deleting the whole render primitive and
+  // every face that references its sections.
+  const side: [Point, Point, Point, Point] = connections.length === 2
+    ? [connections[0].start, connections[0].end, connections[1].end, connections[1].start]
+    : [startSection[0], endSection[0], endSection[Math.floor(sides / 2)], startSection[Math.floor(sides / 2)]];
   return {
     axis,
     basisU,
@@ -149,7 +158,7 @@ export function getProjectedTubeGeometry(
     endCenter: projectPoint(rig, end, end.z),
     startCenterDepth: getCameraZ(rig, start, start.z),
     endCenterDepth: getCameraZ(rig, end, end.z),
-    side: [connections[0].start, connections[0].end, connections[1].end, connections[1].start],
+    side,
   };
 }
 
@@ -201,12 +210,20 @@ export function getCameraFacingConnectionSurface(
   startRadius: number,
   endRadius: number,
 ): CameraFacingLimbSurface | null {
-  const frame = getTubeSectionFrame(rig, startModel, endModel);
-  if (!frame) return null;
+  const axis = normalizeVector3({
+    x: endModel.x - startModel.x,
+    y: endModel.y - startModel.y,
+    z: endModel.z - startModel.z,
+  });
+  if (!axis) return null;
+  const camera = getCameraBasis(rig);
+  const basisU = normalizeVector3(crossVector3(axis, camera.forward))
+    ?? normalizeVector3(crossVector3(axis, camera.up));
+  if (!basisU) return null;
   const ringPoint = (center: Point3, radius: number, side: 1 | -1): Point3 => ({
-    x: center.x + frame.basisU.x * radius * side,
-    y: center.y + frame.basisU.y * radius * side,
-    z: center.z + frame.basisU.z * radius * side,
+    x: center.x + basisU.x * radius * side,
+    y: center.y + basisU.y * radius * side,
+    z: center.z + basisU.z * radius * side,
   });
   return {
     points: [
