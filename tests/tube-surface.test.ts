@@ -1209,7 +1209,7 @@ test("the derived chest capsule registers its tube and both endpoint surfaces", 
     < host.innerHTML.indexOf('data-waist-hip-surface'));
   assert.ok(host.innerHTML.indexOf('data-shoulder-chest-tube="0"')
     < host.innerHTML.indexOf('data-connection-coverage="shoulder-chest-surface"'));
-  assert.doesNotMatch(host.innerHTML, /data-render-status="pending"[^>]*data-render-surface="derived-capsule:chest-band:tube"/);
+  assert.doesNotMatch(host.innerHTML, /data-render-status/);
 });
 
 test("a tube-disabled derived capsule keeps both registered spheres while hiding only its bridge", () => {
@@ -1264,6 +1264,8 @@ test("generated torso connection tubes have independent visibility overrides", (
   assert.match(host.innerHTML, /data-render-surface="waist-hip-tube:0"/);
   assert.match(host.innerHTML, /data-render-surface="waist-hip-tube:1"/);
   assert.doesNotMatch(host.innerHTML, /data-render-surface="waist-hip-surface"/);
+  assert.doesNotMatch(host.innerHTML, /data-waist-hip-surface/);
+  assert.doesNotMatch(host.innerHTML, /data-torso-transition/);
 });
 
 test("side-view torso exposes shoulder depth instead of collapsing its top edge", () => {

@@ -123,9 +123,6 @@ function createExportSvg(source: SVGSVGElement, bounds: DrawingExportBoundsMode 
     /* Selection-only chest controls live beside the body for pointer access,
        so explicitly remove them from standalone SVG/PNG output. */
     .derived-capsule-controls { display: none; }
-    /* Magenta marks a renderer migration in the editor only. Pending groups
-       retain their authored palette color in every exported SVG or PNG. */
-    [data-render-status="pending"] .body-face { fill: var(--export-fill) !important; }
     .show-outlines .body-face-outline,
     .show-outlines .body-joint-outline,
     .show-outlines .body-art-shape-outline {
