@@ -11,6 +11,7 @@ test("surface debug colors distinguish registered primitives in the editor", () 
   assert.match(styles, /data-render-primitive="point"[^}]*#4dabf7/);
   assert.match(styles, /data-render-primitive="line"[^}]*#f6ae2d/);
   assert.match(styles, /data-render-primitive="face"[^}]*#72c472/);
+  assert.doesNotMatch(styles, /show-surface-debug-colors[^}]*body-composite-fill[^}]*display:\s*none/);
 });
 
 test("drawing export removes the editor-only surface debug color class", () => {

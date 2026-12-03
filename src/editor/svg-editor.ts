@@ -353,15 +353,13 @@ export function renderSvgEditor(
     return visible.join(" ");
   };
   // The shoulder band, torso loft, and waist-to-hip loft form one visual
-  // torso group.  Their outlines are drawn as individual open silhouette
-  // edges, then masked by their sibling surfaces so only the group's outer
-  // contour survives.
+  // torso group. Their union is used to derive one exposed outer contour;
+  // individual pieces never need a torso-only outline mask.
   const torsoConnectionSurfaces: Array<{ id: string; points: Point[] }> = [];
   // Registered pieces of the shoulder-to-chest capsule chain.  They are
   // filled independently for local depth masking, then receive one outer
   // contour so no component seam is exported as an anatomical line.
   const torsoCapsuleChainSurfaces: Array<{ id: string; points: Point[] }> = [];
-  const torsoConnectionOutlineMaskId = (id: string) => `torso-connection-outline-mask-${id}`;
   let torsoRectangleGuide: {
     faceId: string;
     corners: [Point, Point, Point, Point];
@@ -649,11 +647,21 @@ export function renderSvgEditor(
   const polygonSurfaces: PolygonRenderSurface[] = [];
   const registerSurface = <Surface extends RenderSurface>(surface: Surface): Surface => {
     const existing = registeredSurfaces.get(surface.id);
-    if (existing) return existing as Surface;
+    if (existing) {
+      if (existing.kind !== surface.kind || JSON.stringify(existing) !== JSON.stringify(surface)) {
+        throw new Error(`Render surface registration changed after first submission: ${surface.id}`);
+      }
+      return existing as Surface;
+    }
     registeredSurfaces.set(surface.id, surface);
     if (surface.kind === "sphere") sphereSurfaces.push(surface);
     else if (surface.kind === "tube") limbSurfaces.push(surface as TubeSurface);
     else polygonSurfaces.push(surface);
+    return surface;
+  };
+  const requireRegisteredSurface = (id: string): RenderSurface => {
+    const surface = registeredSurfaces.get(id);
+    if (!surface) throw new Error(`Render surface was not registered before output: ${id}`);
     return surface;
   };
   initialSphereSurfaces.forEach((surface) => registerSurface(surface));
@@ -674,17 +682,6 @@ export function renderSvgEditor(
       .filter((tube) => tube.id.startsWith(tubePrefix))
       .flatMap((tube) => tube.points);
     return getOuterPoints([...surface.points, ...tubePoints]);
-  };
-  const connectionInteriorCoverMarkup = (surfaceId: string, fill: string): string => {
-    if (!masksEnabled) return "";
-    const surface = registeredConnectionCoverageSurfaces.get(surfaceId);
-    if (!surface) return "";
-    return emitRegisteredSurface(surface, {
-      fill,
-      fillClass: "body-composite-fill connection-interior-cover",
-      fillAttributes: ` data-connection-coverage="${escapeXml(surfaceId)}"`,
-      outline: false,
-    });
   };
   const isBodyAttachmentSphere = (surface: SphereRenderSurface) => surface.source === "shape"
     && bodyAttachmentShapeIds.has(surface.sourceId);
@@ -829,6 +826,13 @@ export function renderSvgEditor(
     peerGroupId?: string;
     sourceFaceId?: string;
   };
+  type CapsuleParts = {
+    id: string;
+    startSphere: SphereRenderSurface;
+    tube: TubeRenderSurface;
+    endSphere: SphereRenderSurface;
+  };
+  const registeredCapsuleParts = new Map<string, CapsuleParts>();
   const registerCapsuleParts = (
     id: string,
     start: Point3,
@@ -860,7 +864,7 @@ export function renderSvgEditor(
         maxY: circle.center.y + circle.radius,
       },
     });
-    const surfaces = {
+    const surfaces: CapsuleParts = {
       id,
       startSphere: sphere("start", startCircle, geometry.startCenterDepth),
       tube: {
@@ -888,7 +892,7 @@ export function renderSvgEditor(
         order,
       },
       endSphere: sphere("end", endCircle, geometry.endCenterDepth),
-    } satisfies { id: string; startSphere: SphereRenderSurface; tube: TubeRenderSurface; endSphere: SphereRenderSurface };
+    };
     // Submit each primitive independently. An omitted bridge must not remain
     // as an invisible depth occluder.
     const startSphere = registerSurface(surfaces.startSphere) as SphereRenderSurface;
@@ -896,7 +900,14 @@ export function renderSvgEditor(
     if (tubeVisible) {
       registerSurface({ ...surfaces.tube, maskKey: surfaces.tube.id, label: surfaces.tube.id } as TubeSurface);
     }
-    return { ...surfaces, startSphere, endSphere };
+    const registered = { ...surfaces, startSphere, endSphere };
+    registeredCapsuleParts.set(id, registered);
+    return registered;
+  };
+  const requireRegisteredCapsuleParts = (id: string): CapsuleParts => {
+    const parts = registeredCapsuleParts.get(id);
+    if (!parts) throw new Error(`Capsule parts were not registered before output: ${id}`);
+    return parts;
   };
   const limbSurfaces: TubeSurface[] = [];
   const initialLimbSurfaces: TubeSurface[] = visibleFaces.flatMap(({ face, points }) => {
@@ -1691,29 +1702,18 @@ export function renderSvgEditor(
   const sphereSurfaceOcclusionMaskIds = new Map<string, string>();
   const sphereSurfaceOcclusionMaskDefs: string[] = [];
   for (const sphere of sphereSurfaces) {
-    // chest-band and breast-band are anatomical endpoint spheres.  The peer
-    // capsule and connection tubes/sheets used to construct the torso are
-    // their internal scaffolding, not independent body layers that may erase
-    // them.  Their visibility is instead resolved against the actual torso
-    // face, which is registered before this mask pass.
-    const isTorsoAnatomySphere = sphere.source === "capsule"
-      && (sphere.sourceId === "chest-band" || sphere.sourceId === "breast-band");
-    const isInternalTorsoScaffold = (surface: RenderSurface) => surface.groupId === "torso"
-      && surface.id !== "face:torso";
     const tubeCandidates = limbSurfaces.filter((surface) =>
       // The complementary half of the tube rule above.  Keeping the same
       // endpoint test on both surfaces prevents independently sampled masks
       // from cutting a crack through one capsule's join.
       (!(sphere.endpointId && surface.endpointIds?.includes(sphere.endpointId))
         && (!sphere.attachedJointId || !surface.jointIds.includes(sphere.attachedJointId))
-        && (!isTorsoAnatomySphere || !isInternalTorsoScaffold(surface))
         && canOcclude(sphere, surface)));
     // A registered face can cross only part of a sphere.  Keep it as a
     // sampled depth candidate instead of reducing the whole sphere to the
     // face's average depth; this is required for breast/chest inversions.
     const polygonCandidates = polygonSurfaces.filter((surface) =>
       !coverageSurfaceIds.has(surface.id)
-      && (!isTorsoAnatomySphere || !isInternalTorsoScaffold(surface))
       && canOcclude(sphere, surface)
       && (!sphere.attachedJointId || !surface.jointIds.includes(sphere.attachedJointId)));
     const polygons: Array<{ id: string; points: Point[] }> = [];
@@ -2217,17 +2217,11 @@ export function renderSvgEditor(
     // so register its actual six-point surface and depth patches here.  This
     // makes the rendered torso a normal occlusion candidate for every sphere,
     // tube and polygon instead of a direct-SVG exception.
-    const registeredTorsoSurface = registerPolygonSurface({
-      kind: "polygon",
-      id: `face:${torsoFace.id}`,
-      points,
-      patches: torsoPatches,
-      renderPatches: true,
-      bounds: boundsOf(points),
-      jointIds: [left.id, right.id, waist.id],
-      groupId: torsoFace.groupId,
-      order: getFaceOrder(rig, torsoFace),
-    });
+    const registeredTorsoSurface = faceVisible(torsoFace)
+      ? requireRegisteredSurface(`face:${torsoFace.id}`) : null;
+    if (registeredTorsoSurface && registeredTorsoSurface.kind !== "polygon") {
+      throw new Error(`Torso surface must be registered as a polygon: face:${torsoFace.id}`);
+    }
     connectionSurfaceOccluders.push(...torsoPatches.map((patch) => ({
       ...patch, jointIds: [left.id, right.id, waist.id],
       groupId: torsoFace.groupId, order: getFaceOrder(rig, torsoFace),
@@ -2240,7 +2234,7 @@ export function renderSvgEditor(
       // value as this whole item's painter depth makes the torso cover every
       // overlapping capsule before its local mask can reveal the near side.
       depth,
-      markup: `<g class="body-face-item procedural-surface-item" data-render-surface="face:${escapeXml(torsoFace.id)}" data-render-primitive="face" data-vector-path="closed">
+      markup: registeredTorsoSurface ? `<g class="body-face-item procedural-surface-item" data-render-surface="face:${escapeXml(torsoFace.id)}" data-render-primitive="face" data-vector-path="closed">
         <polygon display="none" aria-hidden="true" data-face-id="${escapeXml(torsoFace.id)}" data-torso-surface data-torso-depth-patches="2" data-torso-expansion="${torsoExpansion.length},${torsoExpansion.forwardAngle}" data-torso-width-axis="${widthAxis.mode},${widthAxis.negativeDistance},${widthAxis.positiveDistance}" data-torso-length-axis="${lengthAxis.mode},${lengthAxis.negativeDistance},${lengthAxis.positiveDistance}" points="${points.map((point) => `${point.x},${point.y}`).join(" ")}" />
         ${emitRegisteredSurface(registeredTorsoSurface, {
           fill: color,
@@ -2248,8 +2242,7 @@ export function renderSvgEditor(
           fillAttributes: ` data-face-id="${escapeXml(torsoFace.id)}" data-torso-depth-patches="2"`,
           outline: false,
         })}
-        <path class="body-face-outline" data-face-outline data-face-id="${escapeXml(torsoFace.id)}" d="${connectionOutlinePath(points, "strip")}" mask="url(#${torsoConnectionOutlineMaskId("torso")})" />
-      </g>`,
+      </g>` : "",
     };
     if (!chestSection) {
       torsoConnectionSurfaces.push({ id: "torso", points });
@@ -2298,10 +2291,7 @@ export function renderSvgEditor(
       rig, chestStart, chestEnd, chestSection.radius, chestSection.radius,
     );
     if (!chestGeometry) return [torsoItem];
-    const chestRenderSurfaces = registerCapsuleParts(
-      chestSection.id, chestStart, chestEnd, chestGeometry, chestSection.radius,
-      torsoFace.groupId, getFaceOrder(rig, torsoFace) + .02, chestSection.tubeVisible !== false,
-    );
+    const chestRenderSurfaces = requireRegisteredCapsuleParts(chestSection.id);
     const chestColor = exportColor;
     const chestEndpointCircles = [chestRenderSurfaces.startSphere, chestRenderSurfaces.endSphere]
       .map((surface) => ({ center: surface.center, radius: surface.projectedRadius }));
@@ -2366,7 +2356,6 @@ export function renderSvgEditor(
         order: surface.order,
         depth,
         markup: `<g class="body-face-item torso-connection-surface" data-render-surface="${surface.id}" data-render-primitive="${renderPrimitiveOf(surface)}" data-vector-path="${vectorPathKind(surface)}">
-          ${connectionInteriorCoverMarkup(surface.id, exportColor)}
           ${emitRegisteredSurface(surface, { fill: exportColor, fillAttributes: ` data-face-id="${escapeXml(torsoFace.id)}" data-shoulder-chest-surface`, outline: false })}
         </g>`,
       }];
@@ -2399,7 +2388,6 @@ export function renderSvgEditor(
         order: surface.order,
         depth,
         markup: `<g class="body-face-item torso-connection-surface" data-render-surface="${surface.id}" data-render-primitive="${renderPrimitiveOf(surface)}" data-vector-path="${vectorPathKind(surface)}">
-          ${connectionInteriorCoverMarkup(surface.id, exportColor)}
           ${emitRegisteredSurface(surface, { fill: exportColor, fillAttributes: ` data-face-id="${escapeXml(torsoFace.id)}" data-chest-waist-surface`, outline: false })}
         </g>`,
       }];
@@ -2413,7 +2401,6 @@ export function renderSvgEditor(
           fillClass: `body-face${chestSelected ? " is-selected" : ""}`,
           fillAttributes: chestSelectable ? ` data-derived-capsule="${escapeXml(chestSection.id)}" data-derived-capsule-surface="chest-band" data-peer-group-id="${escapeXml(shoulderGroup.id)}"` : "",
           outlineAttributes: " data-derived-capsule-outline=\"chest-band\"",
-          outlineMask: torsoConnectionOutlineMaskId("chest-band"),
           outline: false,
         })}
         ${chestSelected ? `<g class="derived-capsule-controls">
@@ -2436,7 +2423,6 @@ export function renderSvgEditor(
           fillClass: `body-face${chestSelected ? " is-selected" : ""}`,
           fillAttributes: chestSelectable ? ` data-derived-capsule="${escapeXml(chestSection.id)}" data-derived-capsule-endpoint="${index}" data-peer-group-id="${escapeXml(shoulderGroup.id)}"` : "",
           outlineAttributes: " data-derived-capsule-outline=\"chest-band\"",
-          outlineMask: torsoConnectionOutlineMaskId("chest-band"),
           outline: false,
         })}
       </g>`,
@@ -2471,10 +2457,7 @@ export function renderSvgEditor(
         };
         const geometry = getProjectedTubeGeometry(rig, start, end, section.radius, section.radius);
         if (!geometry) return [];
-          const renderSurfaces = registerCapsuleParts(
-            section.id, start, end, geometry, section.radius,
-            torsoFace.groupId, getFaceOrder(rig, torsoFace) + .03, section.tubeVisible !== false,
-          );
+          const renderSurfaces = requireRegisteredCapsuleParts(section.id);
           const sectionColor = exportColor;
           const belongsToTorsoChain = section.parentSectionId === chestSection.id;
           if (belongsToTorsoChain) {
@@ -2516,17 +2499,6 @@ export function renderSvgEditor(
           }));
           return section.tubeVisible === false ? sphereItems : [tubeItem, ...sphereItems];
       });
-    // Retain the legacy torso element as an inert compatibility marker for
-    // exported SVG consumers that identify the procedural torso by attribute.
-    // It is not painted or hit-tested; the three sections above are the body.
-    const legacyTorsoItem = {
-      ...torsoItem,
-      id: "torso-surface-legacy-marker",
-      // This marker is never painted; keeping it first preserves the stable
-      // legacy SVG query order without affecting visual depth ordering.
-      depth: Number.NEGATIVE_INFINITY,
-      markup: torsoItem.markup.replace('<g class="body-face-item procedural-surface-item"', '<g class="body-face-item procedural-surface-item" display="none" aria-hidden="true"'),
-    };
     const shoulderChestSurface = registeredConnectionSurfaces.get("shoulder-chest-surface");
     const chestWaistSurface = registeredConnectionSurfaces.get("chest-waist-surface");
     const shoulderChestTubes = [0, 1].flatMap((index) => {
@@ -2558,7 +2530,7 @@ export function renderSvgEditor(
     ];
     return chestSection.tubeVisible === false
       ? [torsoItem, ...visibleChestSpheres, ...endpointOnlyItems]
-      : [legacyTorsoItem, ...shoulderChestSurfaceItem, ...shoulderChestTubeItems, ...chestWaistSurfaceItem, ...chestWaistTubeItems, ...visibleChestTube, ...visibleChestSpheres, ...endpointOnlyItems];
+      : [torsoItem, ...shoulderChestSurfaceItem, ...shoulderChestTubeItems, ...chestWaistSurfaceItem, ...chestWaistTubeItems, ...visibleChestTube, ...visibleChestSpheres, ...endpointOnlyItems];
   })() : [];
 
   const waistHipStripItems = showStructuralLayers ? (() => {
@@ -2628,7 +2600,6 @@ export function renderSvgEditor(
         order: registeredSurface.order,
         depth,
         markup: `<g class="body-face-item torso-connection-surface" data-render-surface="${registeredSurface.id}" data-render-primitive="${renderPrimitiveOf(registeredSurface)}" data-vector-path="${vectorPathKind(registeredSurface)}">
-          ${connectionInteriorCoverMarkup(registeredSurface.id, exportColor)}
           ${emitRegisteredSurface(registeredSurface, { fill: exportColor, fillClass: `body-face${selected}`, fillAttributes: ` data-face-id="${escapeXml(face.id)}" data-waist-hip-surface data-waist-hip-center`, outline: false })}
         </g>`,
       }, ...tubeItems];
@@ -2650,40 +2621,14 @@ export function renderSvgEditor(
   })() : [];
 
   // Procedural polygon patches participate in the same local-depth rule as
-  // spheres and tubes. This removes the former neck-only 2D outline mask and
-  // also lets arms or legs pass correctly in front of or behind the torso.
-  // The torso capsule chain is one composite body: its registered pieces are
-  // unmasked inputs to this batch, not independent occluders of one another.
-  // They may still be hidden by an external limb or shape through the same
-  // batch below.
-  const isTorsoCapsuleChainSurfaceId = (id: string) => id === "peer-capsule:shoulder-band"
-    || id === "peer-capsule:hip-band"
-    || id === "shoulder-band"
-    || id === "hip-band"
-    || id.startsWith("derived-capsule:chest-band:")
-    || id.startsWith("shoulder-chest-")
-    || id.startsWith("chest-waist-")
-    || id.startsWith("waist-hip-")
-    || id === "torso-surface"
-    || id === "shoulder-chest-surface"
-    || id === "chest-waist-surface"
-    || id === "waist-hip-surface";
-  const isTorsoCapsuleChainTube = (surface: TubeSurface) =>
-    isTorsoCapsuleChainSurfaceId(surface.id)
-    || surface.peerGroupId === "shoulder-band"
-    || surface.peerGroupId === "hip-band";
-  const isBoundaryTubeOfConnectionSurface = (tube: TubeSurface, surfaceId: string) => {
-    if (!surfaceId.endsWith("-surface")) return false;
-    const prefix = surfaceId.replace(/-surface$/, "-tube:");
-    return tube.id.startsWith(prefix);
-  };
+  // spheres and tubes. Anatomical names and torso membership do not remove a
+  // registered surface from this comparison; only a tube's own endpoint
+  // identity is excluded earlier when its seamless capsule join is built.
   const polygonTubeOcclusionMaskIds = new Map<string, string>();
   const polygonTubeOcclusionMaskDefs: string[] = [];
   for (const target of limbSurfaces) {
     const occlusionPolygons: Array<{ id: string; points: Point[]; region?: "start-cap" | "end-cap" }> = [];
     for (const candidate of connectionSurfaceOccluders) {
-      if (isTorsoCapsuleChainTube(target) && isTorsoCapsuleChainSurfaceId(candidate.id)
-        && !isBoundaryTubeOfConnectionSurface(target, candidate.id)) continue;
       const polygon: PolygonRenderSurface = {
         kind: "polygon",
         id: candidate.id,
@@ -2822,17 +2767,7 @@ export function renderSvgEditor(
     // Camera-facing limbs were registered before mask construction.  Plain
     // polygon faces are materialized as the same face primitive here, so the
     // emitter never has a separate tube-vs-polygon SVG rule.
-    const registeredSurface = registeredSurfaces.get(`face:${face.id}`);
-    const surface: RenderSurface = registeredSurface ?? {
-      kind: "polygon",
-      id: `face:${face.id}`,
-      points,
-      patches: [{ id: `face:${face.id}:patch`, points, depth: 0 }],
-      bounds: boundsOf(points),
-      jointIds: [...new Set(face.vertices.map((vertex) => vertex.jointId))],
-      groupId: face.groupId,
-      order: getFaceOrder(rig, face),
-    };
+    const surface = requireRegisteredSurface(`face:${face.id}`);
     const outlinePath = points.map((point, index) => {
       const nextIndex = (index + 1) % points.length;
       const nextPoint = points[nextIndex];
@@ -2865,6 +2800,11 @@ export function renderSvgEditor(
     };
   });
 
+  const torsoOutlineDepth = (() => {
+    const depths = rig.joints.filter((joint) => joint.groupId === "torso")
+      .map((joint) => renderedDepthOf(joint.id));
+    return depths.reduce((sum, depth) => sum + depth, 0) / Math.max(1, depths.length);
+  })();
   const torsoCapsuleChainOutlineItems = (() => {
     const neck = limbSurfaces.find((surface) => surface.maskKey === "neck");
     if (neck) torsoCapsuleChainSurfaces.push({ id: neck.id, points: neck.points });
@@ -2886,14 +2826,13 @@ export function renderSvgEditor(
       id: "capsule-chain:shoulder-chest:outline",
       groupId: "torso",
       order: 1000,
-      depth: Math.max(...torsoCapsuleChainSurfaces.flatMap((surface) => surface.points.map(() => 0)), 0),
+      depth: torsoOutlineDepth,
       markup: `<path class="body-face-outline" data-capsule-chain-outline="shoulder-chest" d="${path}" />`,
     }];
   })();
 
-  // Individual torso-piece outlines are still masked to suppress internal
-  // seams.  Draw the union's exposed boundary separately so a wide sibling
-  // mask can never erase the whole visible torso contour.
+  // Derive the visible boundary directly from the union. This replaces the
+  // former torso-only sibling masks and never emits the pieces' internal seams.
   const torsoConnectionOutlineItems = (() => {
     if (torsoConnectionSurfaces.length < 2) return [];
     const path = torsoConnectionSurfaces.flatMap((surface) => surface.points.map((point, index) => {
@@ -2907,10 +2846,9 @@ export function renderSvgEditor(
       id: "torso-connection:outer-outline",
       groupId: "torso",
       order: 1001,
-      // This is the final silhouette of the already depth-resolved torso
-      // compound, not another body surface.  It must paint after its fills;
-      // otherwise an ordinary torso fill can cover every exposed segment.
-      depth: Number.POSITIVE_INFINITY,
+      // The final torso silhouette uses the torso's representative camera
+      // depth. External limbs can therefore still paint over it when nearer.
+      depth: torsoOutlineDepth,
       markup: `<path class="body-face-outline" data-torso-connection-outline="outer" d="${path}" />`,
     }];
   })();
@@ -2920,7 +2858,7 @@ export function renderSvgEditor(
     groupId: record.groupId,
     order: record.order,
     depth: record.depth,
-    markup: `<path class="body-face-outline" data-face-outline data-peer-group-id="${escapeXml(record.id)}" data-peer-capsule-outline="${escapeXml(record.id)}" d="${record.path}"${record.groupId === "torso" ? ` mask="url(#${torsoConnectionOutlineMaskId(record.id)})"` : ""} />`,
+    markup: `<path class="body-face-outline" data-face-outline data-peer-group-id="${escapeXml(record.id)}" data-peer-capsule-outline="${escapeXml(record.id)}" d="${record.path}" />`,
   }));
 
   const shapeRecords = (rig.artShapes ?? [])
@@ -2941,37 +2879,39 @@ export function renderSvgEditor(
     compositeGroupId: shape.compositeGroupId ?? `composite-${shape.id}`,
     stackOrder: shape.layerOrder,
   }));
-  const compositeGeometry = (record: (typeof shapeRecords)[number], color: string) => record.shape.kind === "circle"
-    ? `<ellipse cx="${record.points[0].x}" cy="${record.points[0].y}" rx="${record.shape.radiusX}" ry="${record.shape.radiusY}" fill="${color}" />`
-    : record.shape.kind === "sphere"
-      ? `<circle cx="${record.points[0].x}" cy="${record.points[0].y}" r="${record.sphereRadius}" fill="${color}" />`
-    : record.shape.kind === "line"
-      ? `<line x1="${record.points[0].x}" y1="${record.points[0].y}" x2="${record.points[1].x}" y2="${record.points[1].y}" fill="none" stroke="${color}" stroke-width="${record.shape.strokeWidth ?? 1}" stroke-linecap="round" />`
-      : `<polygon points="${record.points.map((point) => `${point.x},${point.y}`).join(" ")}" fill="${color}" />`;
+  const compositeGeometry = (record: (typeof shapeRecords)[number], color: string) => {
+    const surface = requireRegisteredSurface(`shape:${record.shape.id}`);
+    if (surface.kind === "sphere") {
+      return `<circle cx="${surface.center.x}" cy="${surface.center.y}" r="${surface.projectedRadius}" fill="${color}" />`;
+    }
+    const polygon = (points: readonly Point[]) => `<polygon points="${points.map((point) => `${point.x},${point.y}`).join(" ")}" fill="${color}" />`;
+    if (surface.kind === "tube") {
+      return `${surface.startCap ? polygon(surface.startCap.points) : ""}${polygon(surface.points)}${surface.endCap ? polygon(surface.endCap.points) : ""}`;
+    }
+    return surface.renderPatches
+      ? surface.patches.map((patch) => polygon(patch.points)).join("")
+      : polygon(surface.points);
+  };
   const compositeMaskDefs: string[] = [];
   const maskBounds = `x="-2000" y="-2000" width="4600" height="4780"`;
   const selectedShapeIds = new Set(viewState.selectedShapeIds ?? [viewState.selectedShapeId].filter(Boolean) as string[]);
   const shapeActualMarkup = (record: (typeof shapeRecords)[number]) => {
-    const { shape, points, sphereRadius } = record;
+    const { shape } = record;
     const resolvedColor = resolveColor(rig, shape.color, shape.paletteId);
-    const color = escapeXml(resolvedColor);
     const selectedClass = selectedShapeIds.has(shape.id) ? " is-selected" : "";
-    if (shape.kind === "line") {
-      const surface = registeredSurfaces.get(`shape:${shape.id}`);
-      if (surface?.kind !== "tube") return "";
-      return `<g class="body-art-shape-item" data-render-surface="shape:${escapeXml(shape.id)}" data-render-primitive="line" data-vector-path="open" data-shape-id="${escapeXml(shape.id)}">
-        ${emitRegisteredSurface(surface, {
-          fill: resolvedColor,
-          fillClass: `body-art-shape body-art-line${selectedClass}`,
-          outline: true,
-        })}
-      </g>`;
-    }
-    return shape.kind === "circle"
-        ? `<g class="body-art-shape-item" data-render-surface="shape:${escapeXml(shape.id)}" data-render-primitive="face" data-vector-path="closed"><ellipse class="body-art-shape${selectedClass}" data-shape-id="${escapeXml(shape.id)}" cx="${points[0].x}" cy="${points[0].y}" rx="${shape.radiusX}" ry="${shape.radiusY}" fill="${color}" /><ellipse class="body-art-shape-outline" cx="${points[0].x}" cy="${points[0].y}" rx="${shape.radiusX}" ry="${shape.radiusY}" /></g>`
-        : shape.kind === "sphere"
-          ? `<g class="body-art-shape-item" data-render-surface="shape:${escapeXml(shape.id)}" data-render-primitive="point" data-vector-path="open"${sphereSurfaceOcclusionMaskIds.has(`shape:${shape.id}`) ? ` mask="url(#${sphereSurfaceOcclusionMaskIds.get(`shape:${shape.id}`)})"` : ""}><circle class="body-art-shape body-art-sphere${selectedClass}" data-shape-id="${escapeXml(shape.id)}" data-art-sphere cx="${points[0].x}" cy="${points[0].y}" r="${sphereRadius}" fill="${color}" /><circle class="body-art-shape-outline" cx="${points[0].x}" cy="${points[0].y}" r="${sphereRadius}" /></g>`
-        : `<g class="body-art-shape-item" data-render-surface="shape:${escapeXml(shape.id)}" data-render-primitive="face" data-vector-path="closed"><polygon class="body-art-shape${selectedClass}" data-shape-id="${escapeXml(shape.id)}" points="${points.map((point) => `${point.x},${point.y}`).join(" ")}" fill="${color}" /><polygon class="body-art-shape-outline" points="${points.map((point) => `${point.x},${point.y}`).join(" ")}" /></g>`;
+    const surface = requireRegisteredSurface(`shape:${shape.id}`);
+    const maskId = sphereSurfaceOcclusionMaskIds.get(surface.id);
+    const kindClass = shape.kind === "line" ? " body-art-line"
+      : shape.kind === "sphere" ? " body-art-sphere" : "";
+    return `<g class="body-art-shape-item" data-render-surface="${escapeXml(surface.id)}" data-render-primitive="${renderPrimitiveOf(surface)}" data-vector-path="${vectorPathKind(surface)}" data-shape-id="${escapeXml(shape.id)}"${maskId ? ` mask="url(#${maskId})"` : ""}>
+      ${emitRegisteredSurface(surface, {
+        fill: resolvedColor,
+        fillClass: `body-art-shape${kindClass}${selectedClass}`,
+        fillAttributes: ` data-shape-id="${escapeXml(shape.id)}"${shape.kind === "sphere" ? " data-art-sphere" : ""}`,
+        outline: true,
+        outlineAttributes: ` data-shape-outline-id="${escapeXml(shape.id)}"`,
+      })}
+    </g>`;
   };
   const shapeDepth = (record: (typeof shapeRecords)[number]) => {
     if (record.shape.kind === "sphere" && record.shape.vertices[0]) {
@@ -3065,20 +3005,6 @@ export function renderSvgEditor(
       depth: shapeDepth(record), markup: `<g class="body-art-shape-hit-item">${geometry}</g>` };
   });
   const shapeItems = [...compositeItems, ...shapeHitItems];
-
-  const torsoConnectionOutlineMasks = torsoConnectionSurfaces.map((surface) => {
-    const siblingSurfaces = torsoConnectionSurfaces
-      .filter((candidate) => candidate !== surface)
-      .map((candidate) => `<polygon points="${candidate.points.map((point) => `${point.x},${point.y}`).join(" ")}" fill="#000" stroke="#000" stroke-width="3" />`)
-      .join("");
-    return `<mask id="${torsoConnectionOutlineMaskId(surface.id)}" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="4600" height="4780" mask-type="luminance">
-      <rect x="-2000" y="-2000" width="4600" height="4780" fill="#fff" />
-      ${siblingSurfaces}
-    </mask>`;
-  }).join("") + (torsoConnectionSurfaces.some((surface) => surface.id === "torso") ? "" : `
-    <mask id="${torsoConnectionOutlineMaskId("torso")}" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="4600" height="4780" mask-type="luminance">
-      <rect x="-2000" y="-2000" width="4600" height="4780" fill="#fff" />
-    </mask>`);
 
   const jointOutlineMasks = visibleJoints.map((joint, index) => {
     const jointStack = {
@@ -3211,13 +3137,34 @@ export function renderSvgEditor(
   };
   const maskedTorsoStripItems = torsoStripItems.map(applyRegisteredPolygonTubeMask);
   const maskedWaistHipStripItems = waistHipStripItems.map(applyRegisteredPolygonTubeMask);
+  const connectionCoverageItems = masksEnabled
+    ? [...registeredConnectionCoverageSurfaces.entries()].map(([ownerId, surface]) => {
+      const sourceFace = ownerId === "waist-hip-surface"
+        ? rig.faces.find((face) => face.proceduralSurface === "waist-hip")
+        : rig.faces.find((face) => face.proceduralSurface === "torso");
+      const fill = resolveColor(rig, sourceFace?.color, sourceFace?.paletteId);
+      return {
+        id: surface.id,
+        groupId: surface.groupId,
+        order: surface.order,
+        depth: surfaceDepthRange(surface).max,
+        markup: `<g class="body-face-item connection-coverage-item" data-render-surface="${escapeXml(surface.id)}" data-render-primitive="${renderPrimitiveOf(surface)}" data-vector-path="${vectorPathKind(surface)}" data-render-role="composite-helper">
+          ${emitRegisteredSurface(surface, {
+            fill,
+            fillClass: "body-face body-composite-fill connection-interior-cover",
+            fillAttributes: ` data-connection-coverage="${escapeXml(ownerId)}"`,
+            outline: false,
+          })}
+        </g>`,
+      };
+    }) : [];
   const bodyItems = [...jointItems.map((item) => ({ ...item, depth: renderedDepthOf(item.id.slice(6)) })), ...faceItems.map((item) => {
     const face = rig.faces.find((candidate) => `face:${candidate.id}` === item.id)!;
     const jointIds = face.cameraFacingLimb
       ? [face.cameraFacingLimb.startJointId, face.cameraFacingLimb.endJointId]
       : [...new Set(face.vertices.map((vertex) => vertex.jointId))];
     return { ...item, depth: jointIds.reduce((sum, jointId) => sum + renderedDepthOf(jointId), 0) / Math.max(1, jointIds.length) };
-  }), ...maskedPeerCapsuleItems, ...maskedTorsoStripItems, ...maskedWaistHipStripItems, ...peerCapsuleOutlineItems, ...torsoCapsuleChainOutlineItems, ...torsoConnectionOutlineItems,
+  }), ...maskedPeerCapsuleItems, ...connectionCoverageItems, ...maskedTorsoStripItems, ...maskedWaistHipStripItems, ...peerCapsuleOutlineItems, ...torsoCapsuleChainOutlineItems, ...torsoConnectionOutlineItems,
   ...maskedSurfaceIntersectionItems, ...shapeItems, ...bridgeItems];
   const renderedBody = bodyItems
     .sort((a, b) => compareItemStackOrder(rig, a, b) || a.id.localeCompare(b.id))
@@ -3466,7 +3413,7 @@ export function renderSvgEditor(
     "",
   );
   host.innerHTML = `
-    <defs data-export-defs>${jointOutlineMasks}${jointBendMasks}${torsoConnectionOutlineMasks}${surfaceOcclusionMaskDefs.join("")}${connectedSphereOutlineMaskDefs.join("")}${tubeCapEndpointMaskDefs.join("")}${tubeOcclusionMaskDefs.join("")}${polygonTubeOcclusionMaskDefs.join("")}${sphereSurfaceOcclusionMaskDefs.join("")}${compositeMaskDefs.join("")}</defs>
+    <defs data-export-defs>${jointOutlineMasks}${jointBendMasks}${surfaceOcclusionMaskDefs.join("")}${connectedSphereOutlineMaskDefs.join("")}${tubeCapEndpointMaskDefs.join("")}${tubeOcclusionMaskDefs.join("")}${polygonTubeOcclusionMaskDefs.join("")}${sphereSurfaceOcclusionMaskDefs.join("")}${compositeMaskDefs.join("")}</defs>
     <g data-layer="grid">
       ${[80, 200, 320, 440, 560, 680].map((y) => `<line x1="60" y1="${y}" x2="540" y2="${y}" />`).join("")}
       <line x1="300" y1="40" x2="300" y2="740" />
@@ -3780,18 +3727,15 @@ function compareItemStackOrder(
   first: { groupId?: string; order: number; depth?: number; connectionGroupId?: string; vectorPriority?: number },
   second: { groupId?: string; order: number; depth?: number; connectionGroupId?: string; vectorPriority?: number },
 ): number {
-  // A connection is a vector compound: its open line fills are painted first,
-  // then its closed face, while point/outline items stay on top. This local
-  // rule must precede depth only inside the same connection; unrelated limbs
-  // still follow camera depth globally.
+  // SVG uses painter's order: draw the camera-farther item first, then let
+  // nearer items cover it. Vector topology and authored order only resolve a
+  // coplanar tie; neither may move a farther connection part in front.
+  const depthDifference = (first.depth ?? 0) - (second.depth ?? 0);
+  if (Math.abs(depthDifference) > 1e-7) return depthDifference;
   if (first.connectionGroupId && first.connectionGroupId === second.connectionGroupId) {
     const vectorDifference = (first.vectorPriority ?? 0) - (second.vectorPriority ?? 0);
     if (vectorDifference !== 0) return vectorDifference;
   }
-  // SVG uses painter's order: draw the camera-farther item first, then let
-  // nearer items cover it. Element order resolves coplanar items.
-  const depthDifference = (first.depth ?? 0) - (second.depth ?? 0);
-  if (Math.abs(depthDifference) > 1e-7) return depthDifference;
   return first.order - second.order;
 }
 

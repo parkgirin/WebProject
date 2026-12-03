@@ -383,7 +383,7 @@ test("the mask toggle keeps complete geometry and disables every mask applicatio
 
   assert.match(masked, /<mask[^>]*data-surface-occlusion-face-id="neck"/);
   assert.match(bodyMarkup(masked), /mask="url\(#(?:surface-occlusion-mask-|polygon-tube-occlusion-mask-)/);
-  assert.match(bodyMarkup(masked), /class="body-composite-fill connection-interior-cover"[^>]*data-connection-coverage/);
+  assert.match(bodyMarkup(masked), /class="body-face body-composite-fill connection-interior-cover"[^>]*data-connection-coverage/);
   assert.match(bodyMarkup(unmasked), /class="show-outlines show-source-outlines"/);
   assert.doesNotMatch(bodyMarkup(unmasked), /mask="url\(#/);
   assert.doesNotMatch(bodyMarkup(unmasked), /data-connection-coverage/);
@@ -444,7 +444,28 @@ test("surface debug colors expose registered point, line, and face primitives", 
   assert.doesNotMatch(body, /data-connection-coverage/);
 });
 
-test("torso-chain peer capsules exclude their own composite polygons from batch masks", () => {
+test("masked surface debug colors retain registered connection coverage faces", () => {
+  const state = new RigState(createDefaultRig());
+  applyAvatarProportionPreset(state, "female-trapezoid");
+  state.rig.viewYRotation = 56;
+  const host = { innerHTML: "" } as SVGSVGElement;
+  const viewState: EditorViewState = {
+    outlinesVisible: true, masksEnabled: true, surfaceDebugColorsEnabled: true,
+    selectedFaceId: null, selectedTarget: "joint", inspectorTab: "selection",
+    editBodyProportions: false, activeTool: "select", paintColor: "#dca27b", paintPaletteId: null,
+  };
+
+  renderSvgEditor(host, state.rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
+  const body = host.innerHTML.match(/<g data-layer="body"[\s\S]*?<g data-layer="editor-guides">/)?.[0] ?? "";
+
+  assert.match(body, /class="show-outlines show-surface-debug-colors"/);
+  for (const id of ["shoulder-chest-surface", "chest-waist-surface", "waist-hip-surface"]) {
+    assert.match(body, new RegExp(`data-render-surface="${id}:coverage"[^>]*data-render-primitive="face"`));
+  }
+  assert.equal((body.match(/class="body-face body-composite-fill connection-interior-cover"/g) ?? []).length, 3);
+});
+
+test("torso-chain surfaces participate in local depth masks", () => {
   const rig = createDefaultRig();
   rig.worldRotation = { x: 18, y: -42, z: -34 };
   rig.projectionStrength = 35;
@@ -461,9 +482,9 @@ test("torso-chain peer capsules exclude their own composite polygons from batch 
   const shoulderMask = host.innerHTML.match(
     /<mask[^>]*data-polygon-tube-occlusion-face-id="shoulder-band"[^>]*>([\s\S]*?)<\/mask>/,
   )?.[1] ?? "";
-  // External surfaces may still mask this band. Its own torso-chain inputs
-  // must not be reintroduced as occluders in that batch.
-  assert.doesNotMatch(shoulderMask, /data-polygon-depth-occluder="(?:peer-capsule:shoulder-band|torso-surface|shoulder-chest-surface|chest-waist-surface|waist-hip-surface)"/);
+  // Torso parts are independent registered surfaces. Their projected overlap
+  // must be resolved by local camera depth instead of a name-based exemption.
+  assert.match(shoulderMask, /data-polygon-depth-occluder="(?:peer-capsule:shoulder-band|torso-surface|shoulder-chest-surface|chest-waist-surface|waist-hip-surface)"/);
 });
 
 test("polygon-to-tube occlusion is driven by surface references instead of the neck face id", () => {
@@ -880,7 +901,7 @@ test("profile capsules and torso exteriors render outlines", () => {
 
   assert.match(host.innerHTML, /data-joint-outline data-joint-id="waist"/);
   assert.match(host.innerHTML, /data-joint-outline data-joint-id="left-shoulder"/);
-  assert.match(host.innerHTML, /data-face-outline data-face-id="torso"[^>]*mask="url\(#torso-connection-outline-mask-torso\)"/);
+  assert.doesNotMatch(host.innerHTML, /data-face-outline data-face-id="torso"/);
   assert.match(host.innerHTML, /data-torso-connection-outline="outer" d="M /);
   assert.ok(host.innerHTML.indexOf('data-torso-surface') < host.innerHTML.indexOf('data-torso-connection-outline="outer"'));
   assert.doesNotMatch(host.innerHTML, /data-waist-hip-outline/);
@@ -888,7 +909,7 @@ test("profile capsules and torso exteriors render outlines", () => {
   assert.doesNotMatch(host.innerHTML, /data-peer-capsule-outline="shoulder-band"/);
 });
 
-test("torso outlines mask only sibling group surfaces", () => {
+test("torso outlines use the derived union boundary without torso-only masks", () => {
   const rig = createDefaultRig();
   const host = { innerHTML: "" } as SVGSVGElement;
   const viewState: EditorViewState = {
@@ -899,14 +920,18 @@ test("torso outlines mask only sibling group surfaces", () => {
 
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
   assert.match(host.innerHTML, /data-face-id="torso" data-torso-surface/);
-  assert.match(host.innerHTML, /id="torso-connection-outline-mask-torso"/);
-  assert.match(host.innerHTML, /id="torso-connection-outline-mask-waist-hip"/);
+  assert.match(host.innerHTML, /data-torso-connection-outline="outer" d="M /);
+  assert.match(host.innerHTML, /data-capsule-chain-outline="shoulder-chest" d="M /);
+  assert.doesNotMatch(host.innerHTML, /torso-connection-outline-mask-/);
 });
 
-test("group order resolves per-item layer order at equal camera distance", () => {
+test("authored per-item order resolves equal camera distance", () => {
   const rig = createDefaultRig();
-  rig.groups.find((group) => group.id === "torso")!.order = -100;
-  rig.groups.find((group) => group.id === "left-arm")!.order = 100;
+  rig.perspectiveEnabled = false;
+  rig.viewYRotation = 0;
+  rig.worldRotation = { x: 0, y: 0, z: 0 };
+  rig.faces.find((face) => face.id === "torso")!.layerOrder = -100;
+  rig.faces.find((face) => face.id === "left-upper-arm")!.layerOrder = 100;
   const host = { innerHTML: "" } as SVGSVGElement;
   const viewState: EditorViewState = {
     outlinesVisible: true, hideSameJointEdges: true, selectedFaceId: null, selectedTarget: "joint",
@@ -915,7 +940,10 @@ test("group order resolves per-item layer order at equal camera distance", () =>
   };
 
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
-  assert.ok(host.innerHTML.indexOf('data-face-id="torso"') < host.innerHTML.indexOf('data-face-id="left-upper-arm"'));
+  const torsoIndex = host.innerHTML.indexOf('data-render-surface="face:torso"');
+  const armIndex = host.innerHTML.indexOf('data-render-surface="face:left-upper-arm"');
+  assert.ok(torsoIndex >= 0 && armIndex >= 0);
+  assert.ok(torsoIndex < armIndex);
 });
 
 test("camera distance orders overlapping items inside one group before layer order", () => {
@@ -1204,15 +1232,40 @@ test("the derived chest capsule registers its tube and both endpoint surfaces", 
   assert.match(host.innerHTML, /data-connection-coverage="waist-hip-surface" points="[^"]+"/);
   assert.match(host.innerHTML, /data-waist-hip-tube="0"/);
   assert.match(host.innerHTML, /data-waist-hip-tube="1"/);
-  assert.ok(host.innerHTML.indexOf('data-shoulder-chest-tube="0"')
-    < host.innerHTML.indexOf('data-shoulder-chest-surface'));
-  assert.ok(host.innerHTML.indexOf('data-chest-waist-tube="0"')
-    < host.innerHTML.indexOf('data-chest-waist-surface'));
-  assert.ok(host.innerHTML.indexOf('data-waist-hip-tube="0"')
-    < host.innerHTML.indexOf('data-waist-hip-surface'));
-  assert.ok(host.innerHTML.indexOf('data-shoulder-chest-tube="0"')
-    < host.innerHTML.indexOf('data-connection-coverage="shoulder-chest-surface"'));
+  // Connection parts are emitted as independent globally sorted items. Their
+  // DOM order is allowed to change with camera depth instead of being fixed by
+  // primitive type.
+  assert.match(host.innerHTML, /data-render-surface="shoulder-chest-surface:coverage"/);
+  assert.match(host.innerHTML, /data-render-surface="chest-waist-surface:coverage"/);
+  assert.match(host.innerHTML, /data-render-surface="waist-hip-surface:coverage"/);
   assert.doesNotMatch(host.innerHTML, /data-render-status/);
+});
+
+test("every output element has its own surface id and capsules are registered as primitive parts", () => {
+  const state = new RigState(createDefaultRig());
+  applyAvatarProportionPreset(state, "female-trapezoid");
+  const host = { innerHTML: "" } as SVGSVGElement;
+  const viewState: EditorViewState = {
+    outlinesVisible: true, masksEnabled: true, selectedFaceId: null, selectedTarget: "joint",
+    inspectorTab: "selection", editBodyProportions: false, activeTool: "select", paintColor: "#dca27b",
+    paintPaletteId: null,
+  };
+
+  renderSvgEditor(host, state.rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
+
+  const ids = [...host.innerHTML.matchAll(/data-render-surface="([^"]+)"/g)].map((match) => match[1]);
+  assert.equal(new Set(ids).size, ids.length, "each rendered element must expose one unique surface id");
+  for (const id of [
+    "joint:left-shoulder", "joint:right-shoulder", "peer-capsule:shoulder-band",
+    "derived-capsule:chest-band:sphere:start", "derived-capsule:chest-band:tube",
+    "derived-capsule:chest-band:sphere:end", "derived-capsule:breast-band:sphere:start",
+    "derived-capsule:breast-band:sphere:end", "face:torso", "shoulder-chest-surface",
+    "shoulder-chest-surface:coverage", "chest-waist-surface", "chest-waist-surface:coverage",
+    "waist-hip-surface", "waist-hip-surface:coverage",
+  ]) assert.ok(ids.includes(id), `missing independently registered output surface ${id}`);
+  assert.doesNotMatch(host.innerHTML, /derived-capsule:breast-band:tube/);
+  assert.match(host.innerHTML,
+    /data-render-surface="shoulder-chest-surface:coverage"[^>]*data-render-primitive="face"[^>]*data-render-role="composite-helper"/);
 });
 
 test("a tube-disabled derived capsule keeps both registered spheres while hiding only its bridge", () => {
@@ -1271,7 +1324,7 @@ test("each breast capsule sphere receives its own sampled depth mask", () => {
   assert.match(host.innerHTML, new RegExp(`<mask id="${endMask}"[^>]*data-sphere-surface-occlusion-id="derived-capsule:breast-band:sphere:end"`));
 });
 
-test("torso construction scaffolding does not erase chest or breast spheres", () => {
+test("torso construction surfaces depth-mask chest and breast spheres without name exemptions", () => {
   const state = new RigState(createDefaultRig());
   applyAvatarProportionPreset(state, "female-trapezoid");
   state.rig.viewYRotation = 26;
@@ -1291,7 +1344,7 @@ test("torso construction scaffolding does not erase chest or breast spheres", ()
       const definition = maskId
         ? host.innerHTML.match(new RegExp(`<mask id="${maskId}"[\\s\\S]*?</mask>`))?.[0] ?? ""
         : "";
-      assert.doesNotMatch(definition, /data-sphere-tube-occluder="(?:peer-capsule:shoulder-band|shoulder-chest|chest-waist|derived-capsule:chest-band)/);
+      assert.match(definition, /data-sphere-tube-occluder="(?:peer-capsule:shoulder-band|shoulder-chest-surface|chest-waist-surface|face:torso)"/);
     }
   }
 });
