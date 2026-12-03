@@ -7,6 +7,7 @@ import type { EditorViewState } from "../src/editor/types.ts";
 import { applyArmsDownPose } from "../src/presets/pose-presets.ts";
 import { getCameraFacingLimbSurface, getJointTubeSurface, getJointViewRadius, getJointWorldTransform, getProjectedCircleConnectionSurface, getProjectedTubeGeometry, PROJECTION_ORIGIN, projectPoint, projectSphereCircle } from "../src/rig/geometry.ts";
 import { RigState } from "../src/rig/rig-state.ts";
+import { applyAvatarProportionPreset } from "../src/presets/avatar-presets.ts";
 
 const torsoSurfacePoints = (markup: string) => {
   const value = markup.match(/data-face-id="torso" data-torso-surface[^>]* points="([^"]+)/)?.[1];
@@ -822,7 +823,7 @@ test("torso surface connects the actual shoulder band to the rotated waist secti
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
 
   assert.equal(host.innerHTML.match(/data-face-id="torso" data-torso-surface/g)?.length, 1);
-  assert.equal(host.innerHTML.match(/class="body-face is-selected"/g)?.length, 1);
+  assert.equal(host.innerHTML.match(/class="body-face is-selected"/g)?.length, 2);
   assert.doesNotMatch(host.innerHTML, /data-face-id="torso-strip"/);
 });
 
@@ -880,6 +881,8 @@ test("profile capsules and torso exteriors render outlines", () => {
   assert.match(host.innerHTML, /data-joint-outline data-joint-id="waist"/);
   assert.match(host.innerHTML, /data-joint-outline data-joint-id="left-shoulder"/);
   assert.match(host.innerHTML, /data-face-outline data-face-id="torso"[^>]*mask="url\(#torso-connection-outline-mask-torso\)"/);
+  assert.match(host.innerHTML, /data-torso-connection-outline="outer" d="M /);
+  assert.ok(host.innerHTML.indexOf('data-torso-surface') < host.innerHTML.indexOf('data-torso-connection-outline="outer"'));
   assert.doesNotMatch(host.innerHTML, /data-waist-hip-outline/);
   assert.match(host.innerHTML, /data-capsule-chain-outline="shoulder-chest"/);
   assert.doesNotMatch(host.innerHTML, /data-peer-capsule-outline="shoulder-band"/);
@@ -1242,6 +1245,55 @@ test("a tube-disabled derived capsule keeps both registered spheres while hiding
   const hiddenHost = { innerHTML: "" } as SVGSVGElement;
   renderSvgEditor(hiddenHost, state.rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
   assert.doesNotMatch(hiddenHost.innerHTML, /derived-capsule:breast-band:sphere:/);
+});
+
+test("each breast capsule sphere receives its own sampled depth mask", () => {
+  const state = new RigState(createDefaultRig());
+  applyAvatarProportionPreset(state, "female-trapezoid");
+  state.rig.viewYRotation = 51;
+  const host = { innerHTML: "" } as SVGSVGElement;
+  const viewState: EditorViewState = {
+    outlinesVisible: true, hideSameJointEdges: true, selectedFaceId: null, selectedTarget: "joint",
+    editBodyProportions: false, activeTool: "select", paintColor: "#dca27b", paintPaletteId: null,
+  };
+
+  renderSvgEditor(host, state.rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
+
+  const maskFor = (surfaceId: string) => host.innerHTML.match(new RegExp(
+    `data-render-surface="${surfaceId}"[^>]* mask="url\\(#([^)]*)\\)"`,
+  ))?.[1];
+  const startMask = maskFor("derived-capsule:breast-band:sphere:start");
+  const endMask = maskFor("derived-capsule:breast-band:sphere:end");
+  assert.ok(startMask);
+  assert.ok(endMask);
+  assert.notEqual(startMask, endMask);
+  assert.match(host.innerHTML, new RegExp(`<mask id="${startMask}"[^>]*data-sphere-surface-occlusion-id="derived-capsule:breast-band:sphere:start"`));
+  assert.match(host.innerHTML, new RegExp(`<mask id="${endMask}"[^>]*data-sphere-surface-occlusion-id="derived-capsule:breast-band:sphere:end"`));
+});
+
+test("torso construction scaffolding does not erase chest or breast spheres", () => {
+  const state = new RigState(createDefaultRig());
+  applyAvatarProportionPreset(state, "female-trapezoid");
+  state.rig.viewYRotation = 26;
+  const host = { innerHTML: "" } as SVGSVGElement;
+  const viewState: EditorViewState = {
+    outlinesVisible: true, hideSameJointEdges: true, selectedFaceId: null, selectedTarget: "joint",
+    editBodyProportions: false, activeTool: "select", paintColor: "#dca27b", paintPaletteId: null,
+    masksEnabled: true,
+  };
+
+  renderSvgEditor(host, state.rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
+
+  for (const source of ["chest-band", "breast-band"]) {
+    for (const endpoint of ["start", "end"]) {
+      const id = `derived-capsule:${source}:sphere:${endpoint}`;
+      const maskId = host.innerHTML.match(new RegExp(`data-render-surface="${id}"[^>]* mask="url\\(#([^)]*)\\)"`))?.[1];
+      const definition = maskId
+        ? host.innerHTML.match(new RegExp(`<mask id="${maskId}"[\\s\\S]*?</mask>`))?.[0] ?? ""
+        : "";
+      assert.doesNotMatch(definition, /data-sphere-tube-occluder="(?:peer-capsule:shoulder-band|shoulder-chest|chest-waist|derived-capsule:chest-band)/);
+    }
+  }
 });
 
 test("generated torso connection tubes have independent visibility overrides", () => {
