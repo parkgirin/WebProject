@@ -443,6 +443,7 @@ test("overlay paints its own color inside the accumulated shape without shrinkin
     masksEnabled: false,
   });
   const unmaskedBody = unmaskedHost.innerHTML.match(/<g data-layer="body"[\s\S]*?<g data-layer="editor-guides">/)?.[0] ?? "";
+  assert.doesNotMatch(unmaskedHost.innerHTML, /<mask\b/);
   assert.doesNotMatch(unmaskedBody, /mask="url\(#/);
   assert.match(unmaskedBody, new RegExp(`data-shape-id="${base}"`));
   assert.match(unmaskedBody, new RegExp(`data-shape-id="${pattern}"`));

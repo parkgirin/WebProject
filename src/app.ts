@@ -203,7 +203,7 @@ export function createApp(container: HTMLDivElement): void {
                 <span class="avatar-preset-status" data-pose-preset-status aria-live="polite"></span>
                 <button class="world-panel-toggle" type="button" data-toggle-world-panel aria-expanded="true">월드 축 · 회전</button>
                 <label class="toolbar-toggle"><input type="checkbox" data-show-outlines checked />외곽선</label>
-                <label class="toolbar-toggle" title="완전한 원본 형상을 만든 뒤 모든 SVG 마스크를 적용합니다."><input type="checkbox" data-masks-enabled />모든 마스크 적용</label>
+                <label class="toolbar-toggle" title="끄면 마스크 계산을 생략하며, 다시 켜면 현재 자세의 모든 마스크를 한 번에 계산합니다."><input type="checkbox" data-masks-enabled />모든 마스크 적용</label>
                 <label class="toolbar-toggle" title="등록된 구·튜브·면을 작업용 색상으로 구분합니다. 내보내기에는 적용되지 않습니다."><input type="checkbox" data-surface-debug-colors />표면 종류 색상</label>
                 <label class="toolbar-toggle"><input type="checkbox" data-extend-hidden-joint-faces />숨김 관절 면 연장</label>
               </div>
@@ -981,8 +981,8 @@ export function createApp(container: HTMLDivElement): void {
   state.subscribe(render);
   const viewport = enablePointerInput(svg, {
     state,
-    onViewRotationStart: () => { rotationPreviewActive = true; },
-    onViewRotationEnd: () => {
+    onRotationPreviewStart: () => { rotationPreviewActive = true; },
+    onRotationPreviewEnd: () => {
       if (!rotationPreviewActive) return;
       rotationPreviewActive = false;
       render();

@@ -8,7 +8,7 @@ export interface EditorSelection {
 
 export interface EditorViewState {
   outlinesVisible: boolean;
-  /** Apply every SVG mask after complete source geometry has been generated. */
+  /** Build and apply every SVG mask; disabled source-geometry renders skip mask calculation entirely. */
   masksEnabled?: boolean;
   /** Color registered sphere, tube, and face surfaces in the editor only. */
   surfaceDebugColorsEnabled?: boolean;

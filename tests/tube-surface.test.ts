@@ -221,7 +221,7 @@ test("tube section sample identities do not rotate with the camera", () => {
   assert.ok(Math.hypot(after.x - before.x, after.y - before.y) < 5);
 });
 
-test("bent legs retain camera-exposed inner outlines on every limb segment", () => {
+test("bent legs keep their outer silhouettes without synthetic joint seams", () => {
   const rig = createDefaultRig();
   const leftKnee = rig.joints.find((joint) => joint.id === "left-knee")!;
   const rightKnee = rig.joints.find((joint) => joint.id === "right-knee")!;
@@ -244,13 +244,8 @@ test("bent legs retain camera-exposed inner outlines on every limb segment", () 
     assert.match(host.innerHTML, new RegExp(`data-face-id="${faceId}"[\\s\\S]*?data-face-outline-id="${faceId}"`));
   }
   assert.doesNotMatch(host.innerHTML, /data-leg-gap-outline/);
-  for (const jointId of ["left-knee", "right-knee"]) {
-    const crease = host.innerHTML.match(new RegExp(
-      `<path[^>]*data-bend-crease-joint-id="${jointId}"[^>]*d="([^"]+)"`,
-    ))?.[1] ?? "";
-    assert.ok((crease.match(/L /g) ?? []).length >= 3, `incomplete bend crease for ${jointId}`);
-    assert.match(host.innerHTML, new RegExp(`data-bend-mask-joint-id="${jointId}"`));
-  }
+  assert.doesNotMatch(host.innerHTML, /data-bend-crease-joint-id=/);
+  assert.doesNotMatch(host.innerHTML, /data-bend-mask-joint-id=/);
 });
 
 test("leg outlines stay inside their depth-masked surface items", () => {
@@ -385,6 +380,7 @@ test("the mask toggle keeps complete geometry and disables every mask applicatio
   assert.match(bodyMarkup(masked), /mask="url\(#(?:surface-occlusion-mask-|polygon-tube-occlusion-mask-)/);
   assert.match(bodyMarkup(masked), /class="body-face body-composite-fill connection-interior-cover"[^>]*data-connection-coverage/);
   assert.match(bodyMarkup(unmasked), /class="show-outlines show-source-outlines"/);
+  assert.doesNotMatch(unmasked, /<mask\b/, "mask-disabled rendering must not build SVG mask definitions");
   assert.doesNotMatch(bodyMarkup(unmasked), /mask="url\(#/);
   assert.doesNotMatch(bodyMarkup(unmasked), /data-connection-coverage/);
   assert.match(bodyMarkup(unmasked), /class="body-face"[^>]*data-torso-(?:surface|transition|depth-patches)/);
@@ -392,6 +388,46 @@ test("the mask toggle keeps complete geometry and disables every mask applicatio
     (masked.match(/data-face-id="neck"/g) ?? []).length,
     (unmasked.match(/data-face-id="neck"/g) ?? []).length,
   );
+});
+
+test("spheres connected to tubes expose only their joined outer contour", () => {
+  const state = new RigState(createDefaultRig());
+  state.rotateJointsInCameraPlane(["left-wrist"], 70);
+  const rig = state.rig;
+  const render = (masksEnabled: boolean) => {
+    const host = { innerHTML: "" } as SVGSVGElement;
+    const viewState: EditorViewState = {
+      outlinesVisible: true, masksEnabled, selectedFaceId: null, selectedTarget: "joint",
+      inspectorTab: "selection", editBodyProportions: false, activeTool: "select", paintColor: "#dca27b",
+      paintPaletteId: null,
+    };
+    renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
+    return host.innerHTML;
+  };
+  const jointMarkup = (html: string, jointId: string) => {
+    const start = html.indexOf(`data-render-surface="joint:${jointId}"`);
+    const end = html.indexOf('data-render-surface="', start + 30);
+    assert.ok(start >= 0);
+    return html.slice(start, end >= 0 ? end : undefined);
+  };
+
+  for (const markup of [render(false), render(true)]) {
+    const elbow = jointMarkup(markup, "left-elbow");
+    assert.match(elbow, /data-shared-tube-joint-outline/);
+    assert.doesNotMatch(elbow, /<circle class="body-joint-outline"/);
+    const wrist = jointMarkup(markup, "left-wrist");
+    assert.match(wrist, /data-shared-tube-joint-outline/);
+    assert.doesNotMatch(wrist, /<circle class="body-joint-outline"/);
+    const lowerArmStart = markup.indexOf('data-render-surface="face:left-lower-arm"');
+    const lowerArmEnd = markup.indexOf('data-render-surface="', lowerArmStart + 30);
+    const lowerArm = markup.slice(lowerArmStart, lowerArmEnd >= 0 ? lowerArmEnd : undefined);
+    assert.match(lowerArm, /data-connected-sphere-tube-outline/);
+    const headStart = markup.indexOf('data-render-surface="shape:head-base"');
+    const headEnd = markup.indexOf('data-render-surface="', headStart + 30);
+    const head = markup.slice(headStart, headEnd >= 0 ? headEnd : undefined);
+    assert.doesNotMatch(head, /data-connected-tube-sphere-outline/);
+    assert.match(head, /<circle class="body-face-outline"/);
+  }
 });
 
 test("unmasked source geometry stays inspectable from front, side, rear-side, and oblique views", () => {
@@ -885,7 +921,7 @@ test("waist-to-hip surface follows its referenced sections instead of anatomical
   assert.doesNotMatch(host.innerHTML, /(?:NaN|Infinity)/);
 });
 
-test("profile capsules outside the frame keep their outlines while the continuous torso frame emits one contour", () => {
+test("profile capsules shared by tubes merge into the continuous torso contour", () => {
   const rig = createDefaultRig();
   const host = { innerHTML: "" } as SVGSVGElement;
   const viewState: EditorViewState = {
@@ -897,7 +933,7 @@ test("profile capsules outside the frame keep their outlines while the continuou
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
 
   assert.doesNotMatch(host.innerHTML, /data-joint-outline data-joint-id="waist"/);
-  assert.match(host.innerHTML, /data-joint-outline data-joint-id="left-shoulder"/);
+  assert.doesNotMatch(host.innerHTML, /data-joint-outline data-joint-id="left-shoulder"/);
   assert.doesNotMatch(host.innerHTML, /data-render-surface="face:torso"[\s\S]*?<polygon class="body-face-outline"/);
   assert.match(host.innerHTML, /data-render-surface="peer-capsule:shoulder-band"[\s\S]*?<path class="body-face-outline"/);
   assert.doesNotMatch(host.innerHTML, /data-render-surface="waist-hip-surface"[\s\S]*?<polygon class="body-face-outline"/);
