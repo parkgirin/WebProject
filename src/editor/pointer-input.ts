@@ -4,6 +4,8 @@ import type { EditorSelection } from "./types.ts";
 
 interface PointerInputOptions {
   state: RigState;
+  onViewRotationStart?: () => void;
+  onViewRotationEnd?: () => void;
   getSelection: () => EditorSelection;
   getEditBodyProportions: () => boolean;
   getMoveSelectedIndividually?: () => boolean;
@@ -91,12 +93,23 @@ export function enablePointerInput(
   let spacePressed = false;
   let screenMode = false;
   let interactionDepth = 0;
+  let viewRotationPreviewActive = false;
   const screenTouches = new Map<number, { x: number; y: number }>();
   let screenGesture:
     | { type: "rotate"; pointerId: number; startX: number; startY: number; worldX: number; worldY: number }
     | { type: "transform"; pointerIds: [number, number]; centroidX: number; centroidY: number; distance: number; angle: number; viewBox: ViewBox; worldZ: number }
     | null = null;
   const shouldConstrainJointDistance = (altKey: boolean) => !(options.getEditBodyProportions() || altKey);
+  const beginViewRotationPreview = () => {
+    if (viewRotationPreviewActive) return;
+    viewRotationPreviewActive = true;
+    options.onViewRotationStart?.();
+  };
+  const endViewRotationPreview = () => {
+    if (!viewRotationPreviewActive) return;
+    viewRotationPreviewActive = false;
+    options.onViewRotationEnd?.();
+  };
 
   const readViewBox = (): ViewBox => {
     const box = element.viewBox.baseVal;
@@ -147,6 +160,7 @@ export function enablePointerInput(
     if (screenGesture?.type === "rotate") {
       const point = screenTouches.get(screenGesture.pointerId);
       if (!point) return;
+      beginViewRotationPreview();
       options.state.setGlobalAxisRotation("x", screenGesture.worldX - (point.y - screenGesture.startY) * 0.5);
       options.state.setGlobalAxisRotation("y", screenGesture.worldY + (point.x - screenGesture.startX) * 0.5);
     } else if (screenGesture?.type === "transform") {
@@ -172,6 +186,7 @@ export function enablePointerInput(
         width, height,
       });
       const angle = Math.atan2(second.y - first.y, second.x - first.x);
+      beginViewRotationPreview();
       options.state.setGlobalAxisRotation("z", screenGesture.worldZ + (angle - screenGesture.angle) * 180 / Math.PI);
     }
     event.preventDefault();
@@ -183,6 +198,7 @@ export function enablePointerInput(
     else {
       screenGesture = null;
       options.state.endHistoryTransaction();
+      endViewRotationPreview();
     }
   };
 
@@ -589,6 +605,7 @@ export function enablePointerInput(
       options.state.beginHistoryTransaction();
     }
     if (interaction.type === "rotate-view") {
+      beginViewRotationPreview();
       const dx = event.clientX - interaction.startClientX;
       const dy = event.clientY - interaction.startClientY;
       if (interaction.free) {
@@ -756,6 +773,7 @@ export function enablePointerInput(
 
   const endInteraction = (event?: PointerEvent) => {
     if (!interaction) return;
+    const wasViewRotation = interaction.type === "rotate-view";
     if (interaction.type === "pending-shift-joint") {
       if (event?.type === "pointerup") {
         const removedId = interaction.jointId;
@@ -794,6 +812,7 @@ export function enablePointerInput(
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", endInteraction);
     window.removeEventListener("pointercancel", endInteraction);
+    if (wasViewRotation) endViewRotationPreview();
   };
 
   const onWheel = (event: WheelEvent) => {

@@ -40,4 +40,6 @@ export interface EditorViewState {
   activeTool: "select" | "color" | "layer-order" | "polygon" | "line" | "circle" | "sphere" | "vertex-add" | "vertex-bind";
   paintColor: string;
   paintPaletteId: string | null;
+  /** Temporary interaction mode: render only projected rig primitives. */
+  rigPreviewOnly?: boolean;
 }

@@ -349,7 +349,7 @@ test("head sphere clips only the neck surface that passes behind it", () => {
   assert.match(host.innerHTML, /data-surface-depth-occluder/);
   assert.match(host.innerHTML, /data-connected-sphere-outline-face-id="neck"/);
   assert.doesNotMatch(host.innerHTML, /data-face-outline-id="neck"/);
-  assert.match(host.innerHTML, /data-capsule-chain-outline="shoulder-chest"/);
+  assert.doesNotMatch(host.innerHTML, /data-capsule-chain-outline="shoulder-chest"/);
   assert.match(host.innerHTML, /<mask[^>]*data-polygon-tube-occlusion-face-id="neck"/);
   assert.match(host.innerHTML, /data-polygon-depth-occluder="(?:peer-capsule:shoulder-band|torso-surface)"/);
   assert.match(host.innerHTML, /<g mask="url\(#polygon-tube-occlusion-mask-neck\)">[\s\S]*?data-face-id="neck"/);
@@ -557,7 +557,7 @@ test("head sphere and an unrelated arm use the shared surface-depth rule", () =>
   assert.match(headMask, /data-sphere-tube-occluder="left-upper-arm"/);
 });
 
-test("every tube renders both projected section surfaces", () => {
+test("tube sections connected to rendered spheres are omitted while exposed ends retain caps", () => {
   const viewState: EditorViewState = {
     outlinesVisible: true, hideSameJointEdges: true, selectedFaceId: null, selectedTarget: "joint",
     inspectorTab: "selection", editBodyProportions: false, activeTool: "select", paintColor: "#dca27b",
@@ -572,12 +572,11 @@ test("every tube renders both projected section surfaces", () => {
     assert.ok(start >= 0);
     return html.slice(start, end >= 0 ? end : undefined);
   };
-  assert.match(tubeMarkup(edgeOnHost.innerHTML), /data-tube-cap="start"/);
-  assert.match(tubeMarkup(edgeOnHost.innerHTML), /data-tube-cap="end"/);
+  assert.doesNotMatch(tubeMarkup(edgeOnHost.innerHTML), /data-tube-cap=/);
 
   edgeOnRig.joints.find((joint) => joint.id === "left-wrist")!.bodyVisible = false;
   renderSvgEditor(edgeOnHost, edgeOnRig, { jointId: null, axisId: null, jointIds: [] }, viewState);
-  assert.match(tubeMarkup(edgeOnHost.innerHTML), /data-tube-cap="start"/);
+  assert.doesNotMatch(tubeMarkup(edgeOnHost.innerHTML), /data-tube-cap="start"/);
   assert.match(tubeMarkup(edgeOnHost.innerHTML), /data-tube-cap="end"/);
   assert.doesNotMatch(edgeOnHost.innerHTML, /data-bridge-joint-id="left-wrist"/);
 
@@ -587,7 +586,7 @@ test("every tube renders both projected section surfaces", () => {
   facingWrist.bodyVisible = false;
   const facingHost = { innerHTML: "" } as SVGSVGElement;
   renderSvgEditor(facingHost, facingRig, { jointId: null, axisId: null, jointIds: [] }, viewState);
-  assert.match(tubeMarkup(facingHost.innerHTML), /data-tube-cap="start"/);
+  assert.doesNotMatch(tubeMarkup(facingHost.innerHTML), /data-tube-cap="start"/);
   assert.match(tubeMarkup(facingHost.innerHTML), /data-tube-cap="end"/);
 
   const awayRig = createDefaultRig();
@@ -596,7 +595,7 @@ test("every tube renders both projected section surfaces", () => {
   awayWrist.bodyVisible = false;
   const awayHost = { innerHTML: "" } as SVGSVGElement;
   renderSvgEditor(awayHost, awayRig, { jointId: null, axisId: null, jointIds: [] }, viewState);
-  assert.match(tubeMarkup(awayHost.innerHTML), /data-tube-cap="start"/);
+  assert.doesNotMatch(tubeMarkup(awayHost.innerHTML), /data-tube-cap="start"/);
   assert.match(tubeMarkup(awayHost.innerHTML), /data-tube-cap="end"/);
 });
 
@@ -740,7 +739,7 @@ test("structural shoulder and hip bands keep their output tubes when guides show
   assert.doesNotMatch(host.innerHTML, /data-virtual-capsule-guide/);
 });
 
-test("composed torso outline exposes only the lower hip boundary left between separated legs", () => {
+test("torso capsule surfaces render their own outlines without a composed chain outline", () => {
   const render = (spread: number) => {
     const rig = createDefaultRig();
     rig.joints.find((joint) => joint.id === "left-hip")!.x -= spread;
@@ -755,15 +754,11 @@ test("composed torso outline exposes only the lower hip boundary left between se
     return host.innerHTML;
   };
 
-  const touchingPath = render(-18).match(/data-capsule-chain-outline="shoulder-chest" d="([^"]+)"/)?.[1] ?? "";
-  // The composed outline contains every exposed torso-chain segment, not just
-  // the hip edge.  Its own existence and valid geometry are the invariant.
-  assert.match(touchingPath, /^M /);
-  assert.doesNotMatch(touchingPath, /(?:NaN|Infinity)/);
-  const separatedPath = render(0).match(/data-capsule-chain-outline="shoulder-chest" d="([^"]+)"/)?.[1] ?? "";
-  assert.match(separatedPath, /^M /);
-  assert.doesNotMatch(separatedPath, /(?:NaN|Infinity)/);
-  assert.doesNotMatch(render(0), /data-peer-capsule-outline="hip-band"/);
+  for (const markup of [render(-18), render(0)]) {
+    assert.doesNotMatch(markup, /data-capsule-chain-outline="shoulder-chest"/);
+    assert.match(markup, /data-render-surface="peer-capsule:hip-band"[\s\S]*?<path class="body-face-outline"/);
+    assert.doesNotMatch(markup, /(?:NaN|Infinity)/);
+  }
 });
 
 test("capsule guides show actual joints and faint virtual peer capsules together", () => {
@@ -884,11 +879,13 @@ test("waist-to-hip surface follows its referenced sections instead of anatomical
   assert.match(host.innerHTML, /data-render-patch="waist-hip-center:back:1"/);
   assert.equal(host.innerHTML.match(/data-waist-hip-tube=/g)?.length, 2);
   assert.doesNotMatch(host.innerHTML, /data-waist-hip-outline/);
-  assert.match(host.innerHTML, /data-capsule-chain-outline="shoulder-chest"/);
+  assert.doesNotMatch(host.innerHTML, /data-capsule-chain-outline="shoulder-chest"/);
+  assert.doesNotMatch(host.innerHTML, /data-render-surface="waist-hip-surface"[\s\S]*?<polygon class="body-face-outline"/);
+  assert.match(host.innerHTML, /data-continuity-outline="torso-frame"/);
   assert.doesNotMatch(host.innerHTML, /(?:NaN|Infinity)/);
 });
 
-test("profile capsules and torso exteriors render outlines", () => {
+test("profile capsules outside the frame keep their outlines while the continuous torso frame emits one contour", () => {
   const rig = createDefaultRig();
   const host = { innerHTML: "" } as SVGSVGElement;
   const viewState: EditorViewState = {
@@ -899,17 +896,16 @@ test("profile capsules and torso exteriors render outlines", () => {
 
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
 
-  assert.match(host.innerHTML, /data-joint-outline data-joint-id="waist"/);
+  assert.doesNotMatch(host.innerHTML, /data-joint-outline data-joint-id="waist"/);
   assert.match(host.innerHTML, /data-joint-outline data-joint-id="left-shoulder"/);
-  assert.doesNotMatch(host.innerHTML, /data-face-outline data-face-id="torso"/);
-  assert.match(host.innerHTML, /data-torso-connection-outline="outer" d="M /);
-  assert.ok(host.innerHTML.indexOf('data-torso-surface') < host.innerHTML.indexOf('data-torso-connection-outline="outer"'));
-  assert.doesNotMatch(host.innerHTML, /data-waist-hip-outline/);
-  assert.match(host.innerHTML, /data-capsule-chain-outline="shoulder-chest"/);
-  assert.doesNotMatch(host.innerHTML, /data-peer-capsule-outline="shoulder-band"/);
+  assert.doesNotMatch(host.innerHTML, /data-render-surface="face:torso"[\s\S]*?<polygon class="body-face-outline"/);
+  assert.match(host.innerHTML, /data-render-surface="peer-capsule:shoulder-band"[\s\S]*?<path class="body-face-outline"/);
+  assert.doesNotMatch(host.innerHTML, /data-render-surface="waist-hip-surface"[\s\S]*?<polygon class="body-face-outline"/);
+  assert.match(host.innerHTML, /data-continuity-outline="torso-frame"/);
+  assert.doesNotMatch(host.innerHTML, /data-capsule-chain-outline="shoulder-chest"/);
 });
 
-test("torso outlines use the derived union boundary without torso-only masks", () => {
+test("torso frame surfaces use one exposed contour without a torso-only mask", () => {
   const rig = createDefaultRig();
   const host = { innerHTML: "" } as SVGSVGElement;
   const viewState: EditorViewState = {
@@ -920,8 +916,9 @@ test("torso outlines use the derived union boundary without torso-only masks", (
 
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
   assert.match(host.innerHTML, /data-face-id="torso" data-torso-surface/);
-  assert.match(host.innerHTML, /data-torso-connection-outline="outer" d="M /);
-  assert.match(host.innerHTML, /data-capsule-chain-outline="shoulder-chest" d="M /);
+  assert.doesNotMatch(host.innerHTML, /data-render-surface="face:torso"[\s\S]*?<polygon class="body-face-outline"/);
+  assert.match(host.innerHTML, /data-continuity-outline="torso-frame"/);
+  assert.doesNotMatch(host.innerHTML, /data-capsule-chain-outline="shoulder-chest"/);
   assert.doesNotMatch(host.innerHTML, /torso-connection-outline-mask-/);
 });
 
@@ -1200,6 +1197,9 @@ test("the derived chest capsule registers its tube and both endpoint surfaces", 
   assert.match(host.innerHTML, /data-render-surface="derived-capsule:chest-band:sphere:start"/);
   assert.match(host.innerHTML, /data-render-surface="derived-capsule:chest-band:sphere:start" data-render-primitive="point"/);
   assert.match(host.innerHTML, /data-render-surface="derived-capsule:chest-band:sphere:end"/);
+  assert.doesNotMatch(host.innerHTML, /data-derived-capsule-outline="chest-band"/);
+  assert.doesNotMatch(host.innerHTML, /data-shoulder-chest-tube="[01]"\/>\s*<path class="body-face-outline"/);
+  assert.match(host.innerHTML, /data-continuity-outline="torso-frame"/);
   assert.match(host.innerHTML, /data-render-surface="shoulder-chest-tube:0"/);
   assert.match(host.innerHTML, /data-render-surface="shoulder-chest-tube:1"/);
   assert.match(host.innerHTML, /data-render-surface="shoulder-chest-surface"/);

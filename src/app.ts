@@ -395,6 +395,64 @@ export function createApp(container: HTMLDivElement): void {
   `;
 
   const svg = requireElement<SVGSVGElement>(container, ".rig-canvas");
+  const appShell = requireElement<HTMLElement>(container, ".app-shell");
+  const presetProgressToast = document.createElement("div");
+  presetProgressToast.className = "preset-progress-toast";
+  presetProgressToast.setAttribute("role", "status");
+  presetProgressToast.setAttribute("aria-live", "polite");
+  const presetProgressLabel = document.createElement("span");
+  presetProgressLabel.className = "preset-progress-label";
+  const presetProgressTrack = document.createElement("span");
+  presetProgressTrack.className = "preset-progress-track";
+  const presetProgressBar = document.createElement("span");
+  presetProgressBar.className = "preset-progress-bar";
+  presetProgressTrack.append(presetProgressBar);
+  presetProgressToast.append(presetProgressLabel, presetProgressTrack);
+  appShell.append(presetProgressToast);
+  let presetProgressToastTimer: number | null = null;
+  const showPresetProgress = (
+    message: string,
+    progress: number,
+    state: "working" | "done" | "error" = "working",
+  ) => {
+    if (presetProgressToastTimer !== null) window.clearTimeout(presetProgressToastTimer);
+    presetProgressToast.dataset.state = state;
+    presetProgressLabel.textContent = `${message} ${Math.round(progress)}%`;
+    presetProgressBar.style.width = `${Math.max(0, Math.min(100, progress))}%`;
+    presetProgressToast.classList.add("is-visible");
+    if (state !== "working") {
+      presetProgressToastTimer = window.setTimeout(() => {
+        presetProgressToast.classList.remove("is-visible");
+        presetProgressToastTimer = null;
+      }, 1600);
+    }
+  };
+  let presetApplyPending = false;
+  const runPresetWithProgress = (label: string, apply: () => void, onError?: (message: string) => void) => {
+    if (presetApplyPending) return;
+    presetApplyPending = true;
+    showPresetProgress(`${label} 적용 준비 중…`, 8);
+    window.requestAnimationFrame(() => {
+      showPresetProgress(`${label} 리그 갱신 준비 중…`, 28);
+      window.requestAnimationFrame(() => {
+        // Give the browser one paint between setup and the synchronous surface
+        // compositing pass so the last known progress remains visible while it runs.
+        showPresetProgress(`${label} 표면 합성 계산 중…`, 62);
+        window.requestAnimationFrame(() => {
+          try {
+            apply();
+            showPresetProgress(`${label} 적용 완료`, 100, "done");
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "프리셋을 적용하지 못했습니다.";
+            onError?.(message);
+            showPresetProgress(message, 100, "error");
+          } finally {
+            presetApplyPending = false;
+          }
+        });
+      });
+    });
+  };
   const workspace = requireElement<HTMLElement>(container, ".workspace");
   const inspectorHost = requireElement<HTMLElement>(container, "[data-inspector-host]");
   const openModelExportButton = requireElement<HTMLButtonElement>(container, "[data-open-model-export]");
@@ -747,7 +805,12 @@ export function createApp(container: HTMLDivElement): void {
     Object.assign(state.rig, fixedOutputView);
     state.endHistoryTransaction();
   };
+  let rotationPreviewActive = false;
   const render = () => {
+    if (rotationPreviewActive) {
+      renderSvgEditor(svg, state.rig, selection, { ...viewState, rigPreviewOnly: true });
+      return;
+    }
     if (viewState.selectedShapeId && !state.rig.artShapes?.some((shape) => shape.id === viewState.selectedShapeId)) {
       viewState.selectedShapeId = null;
       viewState.selectedShapeVertexId = null;
@@ -966,6 +1029,12 @@ export function createApp(container: HTMLDivElement): void {
   state.subscribe(render);
   const viewport = enablePointerInput(svg, {
     state,
+    onViewRotationStart: () => { rotationPreviewActive = true; },
+    onViewRotationEnd: () => {
+      if (!rotationPreviewActive) return;
+      rotationPreviewActive = false;
+      render();
+    },
     getSelection: () => selection,
     setOutputPivot: (x, y) => state.setOutputPivot("manual", x, y),
     getEditBodyProportions: () => viewState.editBodyProportions,
@@ -1560,23 +1629,23 @@ export function createApp(container: HTMLDivElement): void {
     const builtIn = AVATAR_PROPORTION_PRESETS.find((candidate) => candidate.id === selectedBodyPresetId);
     const userPreset = [...FILE_BODY_PRESETS, ...bodyPresets]
       .find((candidate) => candidate.id === selectedBodyPresetId && !candidate.rig);
-    if (builtIn) {
-      if (isHumanRig(state.rig)) applyAvatarProportionPreset(state, builtIn.id);
-      else {
-        const replacement = new RigState(createDefaultRig());
-        applyAvatarProportionPreset(replacement, builtIn.id);
-        prepareRigReplacement(replacement.rig);
-        state.replaceRig(replacement.rig);
-      }
-      avatarPresetStatus.textContent = `${builtIn.name} 적용됨`;
-    } else if (userPreset) {
-      try {
+    const label = builtIn?.name ?? userPreset?.name;
+    if (!label) return;
+    runPresetWithProgress(label, () => {
+      if (builtIn) {
+        if (isHumanRig(state.rig)) applyAvatarProportionPreset(state, builtIn.id);
+        else {
+          const replacement = new RigState(createDefaultRig());
+          applyAvatarProportionPreset(replacement, builtIn.id);
+          prepareRigReplacement(replacement.rig);
+          state.replaceRig(replacement.rig);
+        }
+        avatarPresetStatus.textContent = `${builtIn.name} 적용됨`;
+      } else if (userPreset) {
         applyUserBodyPreset(state, userPreset);
         avatarPresetStatus.textContent = `${userPreset.name} 적용됨`;
-      } catch (error) {
-        avatarPresetStatus.textContent = error instanceof Error ? error.message : "체형 프리셋을 적용하지 못했습니다.";
       }
-    }
+    });
   });
   avatarPresetSelect.addEventListener("change", () => {
     selectedBodyPresetId = avatarPresetSelect.value;
@@ -1622,16 +1691,15 @@ export function createApp(container: HTMLDivElement): void {
     const preset = [...FILE_BODY_PRESETS, ...bodyPresets]
       .find((candidate) => candidate.id === selectedNonHumanPresetId && candidate.rig);
     if (!preset?.rig) return;
-    try {
-      prepareRigReplacement(preset.rig);
+    const presetRig = preset.rig;
+    runPresetWithProgress(preset.name, () => {
+      prepareRigReplacement(presetRig);
       applyUserBodyPreset(state, preset);
       selectedBodyPresetId = DEFAULT_AVATAR_PRESET_ID;
       nonHumanPresetStatus.textContent = `⚠ ${preset.name} 적용됨 · 실험적 비인체 리그`;
       avatarPresetStatus.textContent = "비인체 실험 리그 적용됨";
       render();
-    } catch (error) {
-      nonHumanPresetStatus.textContent = error instanceof Error ? error.message : "비인체 리그를 적용하지 못했습니다.";
-    }
+    }, (message) => { nonHumanPresetStatus.textContent = message; });
   });
   posePresetSelect.addEventListener("change", () => {
     selectedPosePresetId = posePresetSelect.value;
@@ -1655,7 +1723,12 @@ export function createApp(container: HTMLDivElement): void {
   applyPosePresetButton.addEventListener("click", () => {
     const preset = [...FILE_POSE_PRESETS, ...posePresets]
       .find((candidate) => candidate.id === selectedPosePresetId);
-    try {
+    const label = selectedPosePresetId === BUILTIN_BODY_REST_POSE_ID ? BUILTIN_BODY_REST_POSE_NAME
+      : selectedPosePresetId === BUILTIN_ARMS_DOWN_POSE_ID ? BUILTIN_ARMS_DOWN_POSE_NAME
+        : selectedPosePresetId === BUILTIN_LIMB_SPREAD_POSE_ID ? BUILTIN_LIMB_SPREAD_POSE_NAME
+          : preset?.name;
+    if (!label) return;
+    runPresetWithProgress(label, () => {
       if (selectedPosePresetId === BUILTIN_BODY_REST_POSE_ID) {
         interpolationPreviewActive = false;
         applyBodyRestPose(state);
@@ -1663,8 +1736,7 @@ export function createApp(container: HTMLDivElement): void {
         return;
       }
       if (!isHumanRig(state.rig)) {
-        posePresetStatus.textContent = "현재 비인체 관절 구조와 호환되는 포즈 프리셋이 아닙니다.";
-        return;
+        throw new Error("현재 비인체 관절 구조와 호환되는 포즈 프리셋이 아닙니다.");
       }
       interpolationPreviewActive = false;
       if (selectedPosePresetId === BUILTIN_ARMS_DOWN_POSE_ID) {
@@ -1677,9 +1749,7 @@ export function createApp(container: HTMLDivElement): void {
         applyUserPosePreset(state, preset);
         posePresetStatus.textContent = `${preset.name} 적용됨`;
       }
-    } catch (error) {
-      posePresetStatus.textContent = error instanceof Error ? error.message : "포즈 프리셋을 적용하지 못했습니다.";
-    }
+    }, (message) => { posePresetStatus.textContent = message; });
   });
   deletePosePresetButton.addEventListener("click", () => {
     const preset = posePresets.find((candidate) => candidate.id === selectedPosePresetId);
@@ -1690,6 +1760,7 @@ export function createApp(container: HTMLDivElement): void {
     render();
   });
   globalAxisInputs.forEach((input) => input.addEventListener("input", () => {
+    rotationPreviewActive = true;
     if (input.dataset.historyActive !== "true") {
       input.dataset.historyActive = "true";
       state.beginHistoryTransaction();
@@ -1698,7 +1769,12 @@ export function createApp(container: HTMLDivElement): void {
     const current = state.getGlobalAxisRotation(axis);
     state.setGlobalAxisRotation(axis, input.valueAsNumber + Math.round((current - input.valueAsNumber) / 360) * 360);
   }));
-  globalAxisInputs.forEach((input) => input.addEventListener("change", () => { delete input.dataset.historyActive; state.endHistoryTransaction(); }));
+  globalAxisInputs.forEach((input) => input.addEventListener("change", () => {
+    delete input.dataset.historyActive;
+    state.endHistoryTransaction();
+    rotationPreviewActive = false;
+    render();
+  }));
   globalAxisNumbers.forEach((input) => input.addEventListener("change", () => state.setGlobalAxisRotation(input.dataset.globalAxisNumber as "x" | "y" | "z", input.valueAsNumber)));
   perspectiveEnabledInput.addEventListener("change", () => state.setPerspectiveEnabled(perspectiveEnabledInput.checked));
   projectionStrengthInput.addEventListener("input", () => state.setProjectionStrength(projectionStrengthInput.valueAsNumber));
