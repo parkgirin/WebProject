@@ -828,6 +828,8 @@ export class RigState {
   private lastSnapshot: Rig;
   private transactionStart: Rig | null = null;
   private restoringHistory = false;
+  private renderBatchDepth = 0;
+  private renderBatchPending = false;
 
   public constructor(
     public readonly rig: Rig,
@@ -909,7 +911,26 @@ export class RigState {
     }
     this.transactionStart = null;
     this.lastSnapshot = current;
+    this.emitOrQueue();
+  }
+
+  /**
+   * Defer observable rendering while a multi-property mutation is applied.
+   * History and geometric alignment still run per mutation; listeners receive
+   * only the completed rig when the outer batch ends.
+   */
+  public beginRenderBatch(): void {
+    this.renderBatchDepth += 1;
+  }
+
+  /** Flush a pending render when the outermost batch is complete. */
+  public endRenderBatch(): boolean {
+    if (this.renderBatchDepth === 0) return false;
+    this.renderBatchDepth -= 1;
+    if (this.renderBatchDepth !== 0 || !this.renderBatchPending) return false;
+    this.renderBatchPending = false;
     this.emit();
+    return true;
   }
 
   public undo(): void {
@@ -2773,6 +2794,14 @@ export class RigState {
         this.lastSnapshot = current;
       }
     }
+    this.emitOrQueue();
+  }
+
+  private emitOrQueue(): void {
+    if (this.renderBatchDepth > 0) {
+      this.renderBatchPending = true;
+      return;
+    }
     this.emit();
   }
 
@@ -2787,7 +2816,7 @@ export class RigState {
     Object.assign(target, cloneRig(snapshot));
     this.lastSnapshot = cloneRig(this.rig);
     this.restoringHistory = false;
-    this.emit();
+    this.emitOrQueue();
   }
 
   private endOpenTransactionWithoutEmit(): void {

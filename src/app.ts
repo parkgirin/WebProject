@@ -395,63 +395,15 @@ export function createApp(container: HTMLDivElement): void {
   `;
 
   const svg = requireElement<SVGSVGElement>(container, ".rig-canvas");
-  const appShell = requireElement<HTMLElement>(container, ".app-shell");
-  const presetProgressToast = document.createElement("div");
-  presetProgressToast.className = "preset-progress-toast";
-  presetProgressToast.setAttribute("role", "status");
-  presetProgressToast.setAttribute("aria-live", "polite");
-  const presetProgressLabel = document.createElement("span");
-  presetProgressLabel.className = "preset-progress-label";
-  const presetProgressTrack = document.createElement("span");
-  presetProgressTrack.className = "preset-progress-track";
-  const presetProgressBar = document.createElement("span");
-  presetProgressBar.className = "preset-progress-bar";
-  presetProgressTrack.append(presetProgressBar);
-  presetProgressToast.append(presetProgressLabel, presetProgressTrack);
-  appShell.append(presetProgressToast);
-  let presetProgressToastTimer: number | null = null;
-  const showPresetProgress = (
-    message: string,
-    progress: number,
-    state: "working" | "done" | "error" = "working",
-  ) => {
-    if (presetProgressToastTimer !== null) window.clearTimeout(presetProgressToastTimer);
-    presetProgressToast.dataset.state = state;
-    presetProgressLabel.textContent = `${message} ${Math.round(progress)}%`;
-    presetProgressBar.style.width = `${Math.max(0, Math.min(100, progress))}%`;
-    presetProgressToast.classList.add("is-visible");
-    if (state !== "working") {
-      presetProgressToastTimer = window.setTimeout(() => {
-        presetProgressToast.classList.remove("is-visible");
-        presetProgressToastTimer = null;
-      }, 1600);
+  const runPresetBatched = (apply: () => void, onError?: (message: string) => void) => {
+    state.beginRenderBatch();
+    try {
+      apply();
+    } catch (error) {
+      onError?.(error instanceof Error ? error.message : "프리셋을 적용하지 못했습니다.");
+    } finally {
+      if (!state.endRenderBatch()) render();
     }
-  };
-  let presetApplyPending = false;
-  const runPresetWithProgress = (label: string, apply: () => void, onError?: (message: string) => void) => {
-    if (presetApplyPending) return;
-    presetApplyPending = true;
-    showPresetProgress(`${label} 적용 준비 중…`, 8);
-    window.requestAnimationFrame(() => {
-      showPresetProgress(`${label} 리그 갱신 준비 중…`, 28);
-      window.requestAnimationFrame(() => {
-        // Give the browser one paint between setup and the synchronous surface
-        // compositing pass so the last known progress remains visible while it runs.
-        showPresetProgress(`${label} 표면 합성 계산 중…`, 62);
-        window.requestAnimationFrame(() => {
-          try {
-            apply();
-            showPresetProgress(`${label} 적용 완료`, 100, "done");
-          } catch (error) {
-            const message = error instanceof Error ? error.message : "프리셋을 적용하지 못했습니다.";
-            onError?.(message);
-            showPresetProgress(message, 100, "error");
-          } finally {
-            presetApplyPending = false;
-          }
-        });
-      });
-    });
   };
   const workspace = requireElement<HTMLElement>(container, ".workspace");
   const inspectorHost = requireElement<HTMLElement>(container, "[data-inspector-host]");
@@ -1631,7 +1583,7 @@ export function createApp(container: HTMLDivElement): void {
       .find((candidate) => candidate.id === selectedBodyPresetId && !candidate.rig);
     const label = builtIn?.name ?? userPreset?.name;
     if (!label) return;
-    runPresetWithProgress(label, () => {
+    runPresetBatched(() => {
       if (builtIn) {
         if (isHumanRig(state.rig)) applyAvatarProportionPreset(state, builtIn.id);
         else {
@@ -1692,13 +1644,12 @@ export function createApp(container: HTMLDivElement): void {
       .find((candidate) => candidate.id === selectedNonHumanPresetId && candidate.rig);
     if (!preset?.rig) return;
     const presetRig = preset.rig;
-    runPresetWithProgress(preset.name, () => {
+    runPresetBatched(() => {
       prepareRigReplacement(presetRig);
       applyUserBodyPreset(state, preset);
       selectedBodyPresetId = DEFAULT_AVATAR_PRESET_ID;
       nonHumanPresetStatus.textContent = `⚠ ${preset.name} 적용됨 · 실험적 비인체 리그`;
       avatarPresetStatus.textContent = "비인체 실험 리그 적용됨";
-      render();
     }, (message) => { nonHumanPresetStatus.textContent = message; });
   });
   posePresetSelect.addEventListener("change", () => {
@@ -1728,7 +1679,7 @@ export function createApp(container: HTMLDivElement): void {
         : selectedPosePresetId === BUILTIN_LIMB_SPREAD_POSE_ID ? BUILTIN_LIMB_SPREAD_POSE_NAME
           : preset?.name;
     if (!label) return;
-    runPresetWithProgress(label, () => {
+    runPresetBatched(() => {
       if (selectedPosePresetId === BUILTIN_BODY_REST_POSE_ID) {
         interpolationPreviewActive = false;
         applyBodyRestPose(state);

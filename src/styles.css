@@ -38,47 +38,6 @@ button, input { font: inherit; }
     #eceae5;
 }
 
-.preset-progress-toast {
-  position: fixed;
-  z-index: 100;
-  top: calc(var(--app-header-height) + 12px);
-  left: 50%;
-  max-width: min(420px, calc(100vw - 32px));
-  padding: 10px 14px;
-  border: 1px solid #b8b1a8;
-  border-radius: 10px;
-  background: rgba(45, 42, 38, .94);
-  box-shadow: 0 10px 24px rgba(36, 31, 26, .25);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 700;
-  opacity: 0;
-  pointer-events: none;
-  transform: translate(-50%, -10px);
-  transition: opacity .16s ease, transform .16s ease;
-}
-.preset-progress-label { display: block; }
-.preset-progress-track {
-  display: block;
-  width: 100%;
-  height: 4px;
-  margin-top: 8px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: rgba(255,255,255,.3);
-}
-.preset-progress-bar {
-  display: block;
-  width: 0;
-  height: 100%;
-  border-radius: inherit;
-  background: #f1c65c;
-  transition: width .18s ease;
-}
-.preset-progress-toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
-.preset-progress-toast[data-state="error"] { background: #913c32; }
-.preset-progress-toast[data-state="done"] { background: #3d6950; }
-
 .app-header {
   width: 100%;
   height: var(--app-header-height);

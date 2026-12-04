@@ -21,6 +21,24 @@ const connectionAngle = (state: RigState, childId: string) => {
   return Math.atan2(child.y - parent.y, child.x - parent.x);
 };
 
+test("render batches defer preset-like mutations to one listener notification", () => {
+  const state = new RigState(createDefaultRig());
+  let notifications = 0;
+  state.subscribe(() => { notifications += 1; });
+
+  state.beginHistoryTransaction();
+  state.beginRenderBatch();
+  state.setJointRadius("waist", 28);
+  state.setJointRadius("left-shoulder", 26);
+  state.setJointBaseZ("chest", 14);
+  state.endHistoryTransaction();
+
+  assert.equal(notifications, 0);
+  assert.equal(state.endRenderBatch(), true);
+  assert.equal(notifications, 1);
+  assert.equal(state.canUndo, true);
+});
+
 test("all seven avatar presets apply their app dimensions to a valid rig", () => {
   assert.equal(AVATAR_PROPORTION_PRESETS.length, 7);
   assert.equal(new Set(AVATAR_PROPORTION_PRESETS.map((preset) => preset.id)).size, 7);
