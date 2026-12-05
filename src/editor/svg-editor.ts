@@ -1,6 +1,6 @@
 import type { ArtCompositeMode, ArtShape, ArtShapeVertex, Rig } from "../rig/types.ts";
 import { getArtShapeVertexPoint, getAxisPoint, getAxisWorldAngle, getCameraBasis, getCameraFacingFaceSurface, getCameraZ, getFacePoints, getJointParentWorldTransform, getJointViewRadius, getJointWorldTransform, getPeerGroupPivot, getProjectedTubeGeometry, getProjectionScale, projectPoint, projectSphereCircle, type Point, type Point3, type ProjectedCircle, type ProjectedTubeGeometry } from "../rig/geometry.ts";
-import { boundsOf, boundsOverlap, polygonDepthAt, renderPrimitiveOf, sphereDepthAt, surfaceDepthRange, tubeCapDepthAt, tubeCoordinatesAt, tubeDepthAt, vectorGraphicElementOf, type PolygonRenderSurface, type RenderSurface, type SphereRenderSurface, type TubeRenderSurface } from "../rig/surface-geometry.ts";
+import { boundsOf, boundsOverlap, polygonDepthAt, renderPrimitiveOf, sphereDepthAt, surfaceDepthRange, tubeCapDepthAt, tubeCoordinatesAt, tubeDepthAt, vectorGraphicElementOf, type CapsuleSurfaceSet, type PolygonRenderSurface, type RenderSurface, type SphereRenderSurface, type TubeRenderSurface } from "../rig/surface-geometry.ts";
 import type { EditorSelection, EditorViewState } from "./types.ts";
 
 export function renderSvgEditor(
@@ -320,6 +320,7 @@ export function renderSvgEditor(
     end: Point,
     occluders: readonly Point[][],
     unionPolygons?: readonly Point[][],
+    depthOccluders: readonly { points: Point[]; hidesAt: (point: Point) => boolean }[] = [],
   ): string => {
     const dx = end.x - start.x;
     const dy = end.y - start.y;
@@ -394,6 +395,7 @@ export function renderSvgEditor(
         if (covers({ x: midpoint.x + offset.x, y: midpoint.y + offset.y })
           && covers({ x: midpoint.x - offset.x, y: midpoint.y - offset.y })) continue;
       } else if (occluders.some((polygon) => inside(midpoint, polygon))) continue;
+      if (depthOccluders.some((occluder) => inside(midpoint, occluder.points) && occluder.hidesAt(midpoint))) continue;
       const firstPoint = pointAt(first);
       const secondPoint = pointAt(second);
       visible.push(`M ${firstPoint.x} ${firstPoint.y} L ${secondPoint.x} ${secondPoint.y}`);
@@ -404,6 +406,13 @@ export function renderSvgEditor(
   // torso group. Their union is used to derive one exposed outer contour;
   // individual pieces never need a torso-only outline mask.
   const torsoConnectionSurfaces: Array<{ id: string; points: Point[] }> = [];
+  // Connected limb/neck tubes clip a frame endpoint or centre attachment, but
+  // do not donate all four of their own edges to the frame outline. Their
+  // longitudinal silhouettes remain owned by the ordinary tube renderer.
+  const torsoConnectionOutlineOccluders: Array<{
+    points: Point[];
+    sharedEndpointIds: string[];
+  }> = [];
   // Registered pieces of the shoulder-to-chest capsule chain.  They are
   // filled independently for local depth masking, then receive one outer
   // contour so no component seam is exported as an anatomical line.
@@ -577,6 +586,21 @@ export function renderSvgEditor(
   };
   const visibleJoints = rig.joints
     .filter((joint) => showSphereLayer && joint.bodyVisible && isGroupVisible(rig, joint.groupId));
+  const continuousFrameFaces = rig.faces.filter((face) =>
+    (face.proceduralSurface === "torso" || face.proceduralSurface === "waist-hip")
+    && face.proceduralConnection);
+  const continuousFramePeerGroupIds = new Set(continuousFrameFaces.flatMap((face) => {
+    const connection = face.proceduralConnection!;
+    return [connection.start, connection.end].flatMap((section) =>
+      section.type === "peer-group" ? [section.peerGroupId] : []);
+  }));
+  const continuousFrameJointIds = new Set(continuousFrameFaces.flatMap((face) => {
+    const connection = face.proceduralConnection!;
+    return [connection.start, connection.end].flatMap((section) => {
+      if (section.type === "joint") return [section.jointId];
+      return rig.peerGroups.find((group) => group.id === section.peerGroupId)?.jointIds ?? [];
+    });
+  }));
   const virtualCapsuleFaceIds = new Set(rig.peerGroups
     .filter((group) => group.virtualCapsule && group.jointIds.length === 2)
     .flatMap((group) => {
@@ -877,14 +901,30 @@ export function renderSvgEditor(
     peerGroupId?: string;
     sourceFaceId?: string;
   };
-  type CapsuleParts = {
-    id: string;
+  type RegisteredCapsuleSurfaceSet = CapsuleSurfaceSet<TubeSurface>;
+  type CompleteCapsuleSurfaceSet = RegisteredCapsuleSurfaceSet & {
     startSphere: SphereRenderSurface;
-    tube: TubeRenderSurface;
     endSphere: SphereRenderSurface;
   };
-  const registeredCapsuleParts = new Map<string, CapsuleParts>();
-  const registerCapsuleParts = (
+  const limbSurfaces: TubeSurface[] = [];
+  const registeredCapsuleSurfaceSets = new Map<string, RegisteredCapsuleSurfaceSet>();
+  const registerCapsuleSurfaceSet = <Set extends RegisteredCapsuleSurfaceSet>(surfaceSet: Set): Set => {
+    if (registeredCapsuleSurfaceSets.has(surfaceSet.id)) {
+      throw new Error(`Capsule surface set was registered twice: ${surfaceSet.id}`);
+    }
+    const startSphere = surfaceSet.startSphere
+      ? registerSurface(surfaceSet.startSphere) as SphereRenderSurface : undefined;
+    const endSphere = surfaceSet.endSphere
+      ? registerSurface(surfaceSet.endSphere) as SphereRenderSurface : undefined;
+    const tube = surfaceSet.tubeVisible
+      ? registerSurface(surfaceSet.tube) as TubeSurface : surfaceSet.tube;
+    const registered = { ...surfaceSet, startSphere, tube, endSphere } as Set;
+    registeredCapsuleSurfaceSets.set(surfaceSet.id, registered);
+    return registered;
+  };
+  const sphereAtEndpoint = (endpointId: string) => sphereSurfaces.find((surface) =>
+    surface.endpointId === endpointId);
+  const registerDerivedCapsuleSurfaceSet = (
     id: string,
     start: Point3,
     end: Point3,
@@ -893,7 +933,7 @@ export function renderSvgEditor(
     groupId: string | undefined,
     order: number,
     tubeVisible = true,
-  ) => {
+  ): CompleteCapsuleSurfaceSet => {
     const startCircle = projectSphereCircle(rig, start, start.z, radius);
     const endCircle = projectSphereCircle(rig, end, end.z, radius);
     const sphere = (endpoint: "start" | "end", circle: ProjectedCircle, centerDepth: number): SphereRenderSurface => ({
@@ -915,8 +955,10 @@ export function renderSvgEditor(
         maxY: circle.center.y + circle.radius,
       },
     });
-    const surfaces: CapsuleParts = {
+    const surfaces: CompleteCapsuleSurfaceSet = {
       id,
+      sourceKind: "derived",
+      startEndpointId: `capsule:${id}:start`,
       startSphere: sphere("start", startCircle, geometry.startCenterDepth),
       tube: {
         kind: "tube",
@@ -941,62 +983,103 @@ export function renderSvgEditor(
         },
         groupId,
         order,
+        maskKey: `derived-capsule:${id}:tube`,
+        label: `derived-capsule:${id}:tube`,
       },
+      tubeVisible,
+      endEndpointId: `capsule:${id}:end`,
       endSphere: sphere("end", endCircle, geometry.endCenterDepth),
     };
-    // Submit each primitive independently. An omitted bridge must not remain
-    // as an invisible depth occluder.
-    const startSphere = registerSurface(surfaces.startSphere) as SphereRenderSurface;
-    const endSphere = registerSurface(surfaces.endSphere) as SphereRenderSurface;
-    if (tubeVisible) {
-      registerSurface({ ...surfaces.tube, maskKey: surfaces.tube.id, label: surfaces.tube.id } as TubeSurface);
+    return registerCapsuleSurfaceSet(surfaces) as CompleteCapsuleSurfaceSet;
+  };
+  const requireRegisteredCapsuleSurfaceSet = (id: string): CompleteCapsuleSurfaceSet => {
+    const surfaceSet = registeredCapsuleSurfaceSets.get(id);
+    if (!surfaceSet?.startSphere || !surfaceSet.endSphere) {
+      throw new Error(`Complete capsule surface set was not registered before output: ${id}`);
     }
-    const registered = { ...surfaces, startSphere, endSphere };
-    registeredCapsuleParts.set(id, registered);
-    return registered;
+    return surfaceSet as CompleteCapsuleSurfaceSet;
   };
-  const requireRegisteredCapsuleParts = (id: string): CapsuleParts => {
-    const parts = registeredCapsuleParts.get(id);
-    if (!parts) throw new Error(`Capsule parts were not registered before output: ${id}`);
-    return parts;
+  const registerJointCapsuleSurfaceSet = (options: {
+    id: string;
+    sourceKind: "face" | "peer-group";
+    surfaceId: string;
+    maskKey: string;
+    label: string;
+    startJointId: string;
+    endJointId: string;
+    geometry: ProjectedTubeGeometry;
+    groupId?: string;
+    order: number;
+    peerGroupId?: string;
+    sourceFaceId?: string;
+  }): RegisteredCapsuleSurfaceSet => {
+    const startEndpointId = `joint:${options.startJointId}`;
+    const endEndpointId = `joint:${options.endJointId}`;
+    const tube: TubeSurface = {
+      kind: "tube",
+      id: options.surfaceId,
+      maskKey: options.maskKey,
+      label: options.label,
+      points: options.geometry.side,
+      jointIds: [options.startJointId, options.endJointId],
+      endpointIds: [startEndpointId, endEndpointId],
+      groupId: options.groupId,
+      order: options.order,
+      startDepth: options.geometry.startCenterDepth,
+      endDepth: options.geometry.endCenterDepth,
+      startRadius: bodyRadiusOf(options.startJointId),
+      endRadius: bodyRadiusOf(options.endJointId),
+      bounds: boundsOf([
+        ...options.geometry.startSection,
+        ...options.geometry.side,
+        ...options.geometry.endSection,
+      ]),
+      startCap: {
+        center: options.geometry.startCenter,
+        centerDepth: options.geometry.startCenterDepth,
+        points: options.geometry.startSection,
+        depths: options.geometry.startSectionDepths,
+        bounds: boundsOf(options.geometry.startSection),
+      },
+      endCap: {
+        center: options.geometry.endCenter,
+        centerDepth: options.geometry.endCenterDepth,
+        points: options.geometry.endSection,
+        depths: options.geometry.endSectionDepths,
+        bounds: boundsOf(options.geometry.endSection),
+      },
+      ...(options.peerGroupId ? { peerGroupId: options.peerGroupId } : {}),
+      ...(options.sourceFaceId ? { sourceFaceId: options.sourceFaceId } : {}),
+    };
+    return registerCapsuleSurfaceSet({
+      id: options.id,
+      sourceKind: options.sourceKind,
+      startEndpointId,
+      startSphere: sphereAtEndpoint(startEndpointId),
+      tube,
+      tubeVisible: true,
+      endEndpointId,
+      endSphere: sphereAtEndpoint(endEndpointId),
+    });
   };
-  const limbSurfaces: TubeSurface[] = [];
-  const initialLimbSurfaces: TubeSurface[] = visibleFaces.flatMap(({ face, points }) => {
-    if (!face.cameraFacingLimb || points.length !== 4) return [];
+  for (const { face, points } of visibleFaces) {
+    if (!face.cameraFacingLimb || points.length !== 4) continue;
     const jointIds: [string, string] = [face.cameraFacingLimb.startJointId, face.cameraFacingLimb.endJointId];
     const geometry = tubeGeometries.get(face.id);
-    const startCap = geometry ? {
-      center: geometry.startCenter,
-      centerDepth: geometry.startCenterDepth,
-      points: geometry.startSection,
-      depths: geometry.startSectionDepths,
-      bounds: boundsOf(geometry.startSection),
-    } : undefined;
-    const endCap = geometry ? {
-      center: geometry.endCenter,
-      centerDepth: geometry.endCenterDepth,
-      points: geometry.endSection,
-      depths: geometry.endSectionDepths,
-      bounds: boundsOf(geometry.endSection),
-    } : undefined;
-    return [{
-      kind: "tube" as const,
+    if (!geometry) continue;
+    registerJointCapsuleSurfaceSet({
       id: `face:${face.id}`,
+      sourceKind: "face",
+      surfaceId: `face:${face.id}`,
       maskKey: face.id,
       label: face.id,
-      points: points as [Point, Point, Point, Point], jointIds,
-      endpointIds: [`joint:${jointIds[0]}`, `joint:${jointIds[1]}`],
+      startJointId: jointIds[0],
+      endJointId: jointIds[1],
+      geometry,
       groupId: face.groupId,
       order: getFaceOrder(rig, face),
-      startDepth: renderedDepthOf(jointIds[0]),
-      endDepth: renderedDepthOf(jointIds[1]),
-      startRadius: bodyRadiusOf(jointIds[0]),
-      endRadius: bodyRadiusOf(jointIds[1]),
-      bounds: boundsOf([...(startCap?.points ?? []), ...points, ...(endCap?.points ?? [])]),
-      startCap, endCap,
-    }];
-  });
-  initialLimbSurfaces.forEach((surface) => registerSurface(surface));
+    });
+  }
   for (const shape of rig.artShapes ?? []) {
     if (!shapeVisible(shape) || !showShapeLayer(shape) || shape.kind === "sphere" || !isGroupVisible(rig, shape.groupId)) continue;
     const resolved = shape.vertices.map((vertex) => artVertex(shape, vertex));
@@ -1106,11 +1189,9 @@ export function renderSvgEditor(
     registeredConnectionTubes.set(id, registered);
     return registered;
   };
-  // Virtual peer bands are capsules too: their member spheres are already
-  // registered above as joint surfaces, but their bridge must join the same
-  // depth-tested tube list as ordinary limbs.  Keeping this registration
-  // separate from SVG emission prevents a peer capsule from falling back to
-  // average-depth ordering when it crosses a limb or body surface.
+  // Virtual peer bands use the same capsule-set registration as ordinary
+  // limb capsules. Their member spheres are shared joint surfaces rather than
+  // synthetic endpoints, but the registered set and tube path are identical.
   if (showTubeLayer) {
     for (const group of rig.peerGroups) {
       if (!group.virtualCapsule || group.tubeVisible === false || !generatedSurfaceVisible(`peer-capsule:${group.id}`)
@@ -1127,35 +1208,20 @@ export function renderSvgEditor(
       if (!isGroupVisible(rig, groupId)) continue;
       const geometry = projectedJointTubeGeometry(startJointId, endJointId);
       if (!geometry) continue;
-      const surface: TubeSurface = {
-        kind: "tube",
+      registerJointCapsuleSurfaceSet({
         id: `peer-capsule:${group.id}`,
+        sourceKind: "peer-group",
+        surfaceId: `peer-capsule:${group.id}`,
         maskKey: group.id,
         label: `peer-capsule:${group.id}`,
-        points: geometry.side,
-        jointIds: [startJointId, endJointId],
-        endpointIds: [`joint:${startJointId}`, `joint:${endJointId}`],
+        startJointId,
+        endJointId,
+        geometry,
         groupId,
         order: sourceFace ? getFaceOrder(rig, sourceFace) : 20,
-        startDepth: geometry.startCenterDepth,
-        endDepth: geometry.endCenterDepth,
-        startRadius: bodyRadiusOf(startJointId),
-        endRadius: bodyRadiusOf(endJointId),
-        bounds: boundsOf([...geometry.startSection, ...geometry.side, ...geometry.endSection]),
-        startCap: {
-          center: geometry.startCenter, centerDepth: geometry.startCenterDepth,
-          points: geometry.startSection, depths: geometry.startSectionDepths,
-          bounds: boundsOf(geometry.startSection),
-        },
-        endCap: {
-          center: geometry.endCenter, centerDepth: geometry.endCenterDepth,
-          points: geometry.endSection, depths: geometry.endSectionDepths,
-          bounds: boundsOf(geometry.endSection),
-        },
         peerGroupId: group.id,
         sourceFaceId: sourceFace?.id,
-      };
-      registerSurface(surface);
+      });
     }
   }
   // Submit torso-attached capsules before the shared occlusion pass. Their
@@ -1208,7 +1274,7 @@ export function renderSvgEditor(
           const geometry = getProjectedTubeGeometry(rig, start, end, section.radius, section.radius);
           if (!geometry) continue;
           if (section.visible !== false) {
-            registerCapsuleParts(section.id, start, end, geometry, section.radius, torsoFace.groupId,
+            registerDerivedCapsuleSurfaceSet(section.id, start, end, geometry, section.radius, torsoFace.groupId,
               getFaceOrder(rig, torsoFace) + .03, section.tubeVisible !== false);
           }
           if (section.id === "chest-band") {
@@ -1566,6 +1632,18 @@ export function renderSvgEditor(
     boundsOverlap(target.bounds, candidate.bounds)
     && surfaceDepthRange(candidate).max > surfaceDepthRange(target).min + 1e-5
   );
+  const continuousPeerGroupsForTube = (tube: TubeSurface) => rig.peerGroups.filter((group) => (
+    continuousFramePeerGroupIds.has(group.id)
+    && (tube.peerGroupId === group.id || Boolean(group.centerJointId && tube.jointIds.includes(group.centerJointId)))
+  ));
+  const tubesShareContinuousFrame = (first: TubeSurface, second: TubeSurface) => {
+    const firstGroupIds = new Set(continuousPeerGroupsForTube(first).map((group) => group.id));
+    return continuousPeerGroupsForTube(second).some((group) => firstGroupIds.has(group.id));
+  };
+  const isContinuousPeerConnection = (tube: TubeSurface, jointIds: readonly string[]) => (
+    continuousPeerGroupsForTube(tube).some((group) =>
+      group.jointIds.length === 2 && group.jointIds.every((jointId) => jointIds.includes(jointId)))
+  );
   // Coverage polygons close tiny visual gaps around procedural connections.
   // They stay registered and rendered, but are a lower-depth backing fill,
   // not an authored surface that should launch another sampled depth pass.
@@ -1577,6 +1655,7 @@ export function renderSvgEditor(
     const occlusionPolygons: Array<{ faceId: string; points: Point[]; region?: "start-cap" | "end-cap" }> = [];
     const tubeCandidates = limbSurfaces.filter((candidate) => candidate !== target
       && canOcclude(target, candidate)
+      && !tubesShareContinuousFrame(target, candidate)
       && !candidate.jointIds.some((jointId) => target.jointIds.includes(jointId)))
       .map((candidate) => ({
         id: candidate.label,
@@ -1607,7 +1686,9 @@ export function renderSvgEditor(
     // polygons so visibility is decided at each sampled point, rather than
     // by the tube's one average depth.
     const polygonCandidates = polygonSurfaces
-      .filter((surface) => !coverageSurfaceIds.has(surface.id) && canOcclude(target, surface))
+      .filter((surface) => !coverageSurfaceIds.has(surface.id)
+        && !isContinuousPeerConnection(target, surface.jointIds)
+        && canOcclude(target, surface))
       .map((surface) => ({
         id: surface.id,
         groupId: surface.groupId,
@@ -1930,19 +2011,6 @@ export function renderSvgEditor(
   // A joint used as the shared end section of continuous structural sheets
   // belongs to that frame's contour. Its own circle/capsule outline would be
   // an internal seam, while its fill remains a normal registered surface.
-  const continuousFrameJointIds = new Set(rig.faces.flatMap((face) => {
-    if (face.proceduralSurface !== "torso" && face.proceduralSurface !== "waist-hip") return [];
-    const connection = face.proceduralConnection;
-    if (!connection) return [];
-    return [connection.start, connection.end].flatMap((section) => {
-      if (section.type === "joint") return [section.jointId];
-      // A peer section is the continuous frame's shared end just as much as
-      // a single joint is. Leaving its member outlines enabled produces the
-      // shoulder/hip circles as internal seams after the common tube pass.
-      return rig.peerGroups.find((group) => group.id === section.peerGroupId)?.jointIds ?? [];
-    });
-  }));
-
   const jointItems = visibleJoints
     .map((joint, index) => {
       const isContinuousFrameJoint = continuousFrameJointIds.has(joint.id);
@@ -2028,6 +2096,12 @@ export function renderSvgEditor(
       const polygon = endpointOutlinePolygons.get(endpointId);
       return polygon ? [polygon] : [];
     });
+    const centerAttachmentPolygons = continuousPeerGroupsForTube(surface).flatMap((group) => {
+      if (!group.centerJointId || !surface.jointIds.includes(group.centerJointId)) return [];
+      const peerSurface = limbSurfaces.find((candidate) => candidate.peerGroupId === group.id);
+      return peerSurface ? [peerSurface.points] : [];
+    });
+    endpointPolygons.push(...centerAttachmentPolygons);
     if (!endpointPolygons.length) continue;
     const edges = [[0, 1], [2, 3]] as const;
     const path = edges.map(([start, end]) => exposedSegmentPath(
@@ -2064,7 +2138,9 @@ export function renderSvgEditor(
   // A peer capsule may be painted only after its bridge has been submitted to
   // `limbSurfaces`. Do not re-evaluate the rig here: registration is the
   // single visibility/eligibility decision for both depth masking and output.
-  const peerCapsuleItems = limbSurfaces.flatMap((surface) => {
+  const peerCapsuleItems = [...registeredCapsuleSurfaceSets.values()].flatMap((surfaceSet) => {
+    if (surfaceSet.sourceKind !== "peer-group" || !surfaceSet.tubeVisible) return [];
+    const surface = surfaceSet.tube;
     if (!surface.peerGroupId) return [];
     const group = rig.peerGroups.find((candidate) => candidate.id === surface.peerGroupId);
     if (!group) return [];
@@ -2085,7 +2161,28 @@ export function renderSvgEditor(
       order: surface.order,
       depth: surfaceDepth, id: `peer-capsule:${group.id}`,
     });
-    if (groupId === "torso") torsoConnectionSurfaces.push({ id: group.id, points });
+    if (continuousFramePeerGroupIds.has(group.id)) {
+      // A peer-group section contributes its complete capsule boundary to the
+      // connected frame. Omitting the endpoint spheres while also suppressing
+      // their individual joint outlines leaves sheet corners and short seams
+      // at the shoulder/hip junctions.
+      torsoConnectionSurfaces.push(
+        { id: group.id, points },
+        ...(surface.endpointIds ?? []).flatMap((endpointId) => {
+          const boundary = endpointOutlinePolygons.get(endpointId);
+          return boundary ? [{ id: endpointId, points: boundary }] : [];
+        }),
+      );
+      const frameEndpointIds = new Set(surface.endpointIds ?? []);
+      for (const candidate of limbSurfaces) {
+        if (candidate === surface) continue;
+        const sharedEndpointIds = candidate.endpointIds?.filter((endpointId) => frameEndpointIds.has(endpointId)) ?? [];
+        if (sharedEndpointIds.length) torsoConnectionOutlineOccluders.push({
+          points: candidate.points,
+          sharedEndpointIds,
+        });
+      }
+    }
     if (group.id === "shoulder-band" || group.id === "hip-band") {
       torsoCapsuleChainSurfaces.push(
         { id: `${group.id}:tube`, points },
@@ -2104,7 +2201,9 @@ export function renderSvgEditor(
           fill: color,
           fillClass: `body-face${selected}`,
           fillAttributes: ` data-peer-capsule data-peer-group-id="${escapeXml(group.id)}"${sourceFace ? ` data-face-id="${escapeXml(sourceFace.id)}"` : ""}`,
-          outline: true,
+          // A peer capsule referenced by a procedural frame owns fill and
+          // depth, while the frame union owns its one exposed outline.
+          outline: !continuousFramePeerGroupIds.has(group.id),
         })}
       </g>`,
     }];
@@ -2351,7 +2450,7 @@ export function renderSvgEditor(
       rig, chestStart, chestEnd, chestSection.radius, chestSection.radius,
     );
     if (!chestGeometry) return [torsoItem];
-    const chestRenderSurfaces = requireRegisteredCapsuleParts(chestSection.id);
+    const chestRenderSurfaces = requireRegisteredCapsuleSurfaceSet(chestSection.id);
     const chestColor = exportColor;
     // chest-band is a structural capsule in the torso frame. Keep its three
     // primitive surfaces available to the depth pass, but include their
@@ -2525,7 +2624,7 @@ export function renderSvgEditor(
         };
         const geometry = getProjectedTubeGeometry(rig, start, end, section.radius, section.radius);
         if (!geometry) return [];
-          const renderSurfaces = requireRegisteredCapsuleParts(section.id);
+          const renderSurfaces = requireRegisteredCapsuleSurfaceSet(section.id);
           const sectionColor = exportColor;
           const belongsToTorsoChain = section.parentSectionId === chestSection.id;
           if (belongsToTorsoChain) {
@@ -2699,6 +2798,7 @@ export function renderSvgEditor(
   for (const target of (masksEnabled ? limbSurfaces : [])) {
     const occlusionPolygons: Array<{ id: string; points: Point[]; region?: "start-cap" | "end-cap" }> = [];
     for (const candidate of connectionSurfaceOccluders) {
+      if (isContinuousPeerConnection(target, candidate.jointIds)) continue;
       const polygon: PolygonRenderSurface = {
         kind: "polygon",
         id: candidate.id,
@@ -2837,7 +2937,10 @@ export function renderSvgEditor(
     // Camera-facing limbs were registered before mask construction.  Plain
     // polygon faces are materialized as the same face primitive here, so the
     // emitter never has a separate tube-vs-polygon SVG rule.
-    const surface = requireRegisteredSurface(`face:${face.id}`);
+    const surface = face.cameraFacingLimb
+      ? registeredCapsuleSurfaceSets.get(`face:${face.id}`)?.tube
+        ?? requireRegisteredSurface(`face:${face.id}`)
+      : requireRegisteredSurface(`face:${face.id}`);
     const hasConnectedTubeOutline = surface.kind === "tube" && connectedTubeOutlinePaths.has(surface.id);
     const outlinePath = surface.kind === "tube"
       ? hasConnectedTubeOutline
@@ -2854,7 +2957,7 @@ export function renderSvgEditor(
           if (sharedGroupEdge) return "";
           return `M ${point.x} ${point.y} L ${nextPoint.x} ${nextPoint.y}`;
         }).filter(Boolean).join(" ");
-    const outlineMarkup = face.id === "neck" || !outlinePath ? "" : `<path class="body-face-outline"${hasConnectedTubeOutline ? " data-connected-sphere-tube-outline" : ""} data-face-outline-id="${escapeXml(face.id)}" d="${outlinePath}"${connectedSphereOutlineMaskIds.has(face.id) ? ` mask="url(#${connectedSphereOutlineMaskIds.get(face.id)})"` : ""} />`;
+    const outlineMarkup = !outlinePath ? "" : `<path class="body-face-outline"${hasConnectedTubeOutline ? " data-connected-sphere-tube-outline" : ""} data-face-outline-id="${escapeXml(face.id)}" d="${outlinePath}"${connectedSphereOutlineMaskIds.has(face.id) ? ` mask="url(#${connectedSphereOutlineMaskIds.get(face.id)})"` : ""} />`;
     const polygonMask = polygonTubeOcclusionMaskIds.get(face.id);
     const tubeMarkup = `<g${tubeOcclusionMaskIds.has(face.id) ? ` mask="url(#${tubeOcclusionMaskIds.get(face.id)})"` : ""}>
       ${emitRegisteredSurface(surface, {
@@ -2917,11 +3020,26 @@ export function renderSvgEditor(
   // not an anatomical boundary: draw only the union's exposed contour.
   const torsoConnectionOutlineItems = (() => {
     if (torsoConnectionSurfaces.length < 2) return [];
+    const framePolygons = torsoConnectionSurfaces.map((surface) => surface.points);
     const path = torsoConnectionSurfaces.flatMap((surface) => surface.points.map((point, index) => {
       const next = surface.points[(index + 1) % surface.points.length];
+      // External tubes may remove only the arc of the structural endpoint
+      // sphere they actually share. Their projected overlap with torso sheets
+      // and other frame surfaces is ordinary paint/depth overlap and never a
+      // reason to delete those surfaces' authored silhouette.
+      const endpointOccluders = torsoConnectionOutlineOccluders
+        .filter((occluder) => occluder.sharedEndpointIds.includes(surface.id));
+      const depthOccluders = endpointOccluders.map((occluder) => ({
+        points: occluder.points,
+        // A shared endpoint sphere and its tube are one continuous surface.
+        // Their internal arc is topological, not a camera-depth boundary.
+        hidesAt: () => true,
+      }));
       return exposedSegmentPath(point, next, torsoConnectionSurfaces
         .filter((candidate) => candidate !== surface)
-        .map((candidate) => candidate.points), torsoConnectionSurfaces.map((candidate) => candidate.points));
+        .map((candidate) => candidate.points)
+        .concat(endpointOccluders.map((occluder) => occluder.points)),
+      framePolygons, depthOccluders);
     })).filter(Boolean).join(" ");
     if (!path) return [];
     return [{

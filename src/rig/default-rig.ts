@@ -32,6 +32,7 @@ export function createDefaultRig(): Rig {
       { id: "pelvis-pivot", groupId: "torso", parentJointId: "scene-root", x: 0, y: 60, z: depth.pelvis, localRotation: 0, isVirtual: true, radius: 8, axes: [], renderOrder: 0, guideVisible: true, bodyVisible: false },
       { id: "waist", groupId: "torso", parentJointId: "pelvis-pivot", x: 0, y: -60, z: depth.waist, localRotation: 0, radius: preset.armRadius, surfaceProfileId: "rounded-rect", surfaceScale: { x: 1, y: 1, z: 1 }, capsuleFlatAxes: ["x"], capsuleFlatLengths: { x: Math.max(0, (preset.waistRadius - preset.armRadius) * 2) }, capsuleAxisExpansionRules: { x: { mode: "centered" } }, axes: [{ id: "upper-torso", angle: 0, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 10, guideVisible: true, bodyVisible: true },
       { id: "chest", groupId: "torso", parentJointId: "waist", x: 0, y: -preset.chestDistance, z: depth.chest, localRotation: 0, radius: 18, axes: [{ id: "neck", angle: 0, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 10, guideVisible: true, bodyVisible: false },
+      { id: "neck-base", groupId: "torso", parentJointId: "chest", x: 0, y: 0, z: 0, localRotation: 0, radius: 18, axes: [], renderOrder: 20, guideVisible: false, bodyVisible: true },
       { id: "head", groupId: "head", parentJointId: "chest", x: 0, y: -preset.headDistance, z: depth.chest, localRotation: 0, radius: 18, axes: [], renderOrder: 30, guideVisible: true, bodyVisible: false },
       { id: "left-shoulder", groupId: "left-arm", parentJointId: "chest", x: -shoulderOffset, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, surfaceProfileId: "rounded-rect", surfaceScale: { x: 1, y: 1, z: 1 }, capsuleFlatAxes: ["x"], capsuleFlatLengths: { x: preset.shoulderFlatLength }, capsuleAxisExpansionRules: { x: { mode: "directional", fixedSide: -1 } }, capsuleFlatAlignment: "peer-outward", axes: [{ id: "upper-arm", angle: 90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 18, guideVisible: true, bodyVisible: true },
       { id: "right-shoulder", groupId: "right-arm", parentJointId: "chest", x: shoulderOffset, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, surfaceProfileId: "rounded-rect", surfaceScale: { x: 1, y: 1, z: 1 }, capsuleFlatAxes: ["x"], capsuleFlatLengths: { x: preset.shoulderFlatLength }, capsuleAxisExpansionRules: { x: { mode: "directional", fixedSide: -1 } }, capsuleFlatAlignment: "peer-outward", axes: [{ id: "upper-arm", angle: -90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 22, guideVisible: true, bodyVisible: true },
@@ -55,7 +56,7 @@ export function createDefaultRig(): Rig {
     faces: [
       {
         id: "neck",
-        cameraFacingLimb: { startJointId: "chest", endJointId: "head" },
+        cameraFacingLimb: { startJointId: "neck-base", endJointId: "head" },
         rotationTarget: { type: "child", childJointId: "head" },
         groupId: "head",
         layerOrder: 20,

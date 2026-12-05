@@ -71,6 +71,50 @@ export function normalizeRigZCoordinates(rig: Rig): void {
 }
 
 /**
+ * Gives the stock neck its own rendered endpoint sphere. Older documents used
+ * the hidden chest control as the tube endpoint, which accidentally made the
+ * neck part of the shoulder-band topology and bypassed normal surface depth.
+ */
+export function normalizeNeckBaseSphere(rig: Rig): void {
+  const chest = rig.joints.find((joint) => joint.id === "chest");
+  const head = rig.joints.find((joint) => joint.id === "head");
+  const neck = rig.faces.find((face) => face.id === "neck");
+  if (!chest || !head || !neck) return;
+
+  // Undo the short-lived stock migration that reused the chest control as a
+  // shoulder-band centre. That relation made the neck and torso one exempt
+  // topology, so their actual overlap could not be resolved by depth masks.
+  const shoulderGroup = rig.peerGroups.find((group) => group.id === "shoulder-band");
+  const canonicalShoulders = shoulderGroup?.jointIds.length === 2
+    && shoulderGroup.jointIds.includes("left-shoulder")
+    && shoulderGroup.jointIds.includes("right-shoulder");
+  if (canonicalShoulders && shoulderGroup?.centerJointId === chest.id) {
+    delete shoulderGroup.centerJointId;
+    delete chest.isVirtual;
+  }
+
+  let neckBase = rig.joints.find((joint) => joint.id === "neck-base");
+  if (!neckBase) {
+    neckBase = {
+      id: "neck-base",
+      groupId: "torso",
+      parentJointId: chest.id,
+      x: 0,
+      y: 0,
+      z: 0,
+      localRotation: 0,
+      radius: chest.radius,
+      axes: [],
+      renderOrder: 20,
+      guideVisible: false,
+      bodyVisible: true,
+    };
+    rig.joints.push(neckBase);
+  }
+  neck.cameraFacingLimb = { startJointId: neckBase.id, endJointId: head.id };
+}
+
+/**
  * Upgrades the stock limb faces in documents saved before their rendered
  * boundary became camera-facing. It deliberately recognizes only the stock
  * neck and limb ids, leaving custom faces and their authored axis endpoints
@@ -78,7 +122,7 @@ export function normalizeRigZCoordinates(rig: Rig): void {
  */
 export function normalizeCameraFacingLimbFaces(rig: Rig): void {
   const endpoints: Record<string, readonly [string, string]> = {
-    neck: ["chest", "head"],
+    neck: ["neck-base", "head"],
     "left-upper-arm": ["left-shoulder", "left-elbow"],
     "left-lower-arm": ["left-elbow", "left-wrist"],
     "right-upper-arm": ["right-shoulder", "right-elbow"],
@@ -110,7 +154,6 @@ export function normalizePeerGroupCapsules(rig: Rig): void {
   if (shoulderGroup?.virtualCapsule) shoulderGroup.interactionMode ??= "capsule";
   if (shoulderGroup?.virtualCapsule) shoulderGroup.tubeVisible ??= true;
   if (shoulderGroup?.virtualCapsule) shoulderGroup.memberJointsSelectable ??= true;
-
   const hipGroup = rig.peerGroups.find((group) => group.id === "hip-band");
   const canonicalHips = hipGroup?.jointIds.length === 2
     && hipGroup.jointIds.includes("left-hip") && hipGroup.jointIds.includes("right-hip");
@@ -837,6 +880,7 @@ export class RigState {
   ) {
     normalizeRigZCoordinates(rig);
     normalizeBodyViewProfiles(rig);
+    normalizeNeckBaseSphere(rig);
     normalizeCameraFacingLimbFaces(rig);
     normalizePeerGroupCapsules(rig);
     normalizeProceduralConnections(rig);

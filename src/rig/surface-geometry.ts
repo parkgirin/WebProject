@@ -61,6 +61,23 @@ export interface TubeRenderSurface extends SurfaceStack {
   endCap?: TubeRenderCap;
 }
 
+/**
+ * One capsule registration contract shared by authored limb capsules,
+ * virtual peer bands, and generated/derived bands. Endpoint spheres may be
+ * shared joint surfaces or synthetic capsule surfaces; visibility changes
+ * only which primitives are submitted, never the capsule topology.
+ */
+export interface CapsuleSurfaceSet<TTube extends TubeRenderSurface = TubeRenderSurface> {
+  id: string;
+  sourceKind: "face" | "peer-group" | "derived";
+  startEndpointId: string;
+  startSphere?: SphereRenderSurface;
+  tube: TTube;
+  tubeVisible: boolean;
+  endEndpointId: string;
+  endSphere?: SphereRenderSurface;
+}
+
 export interface TubeRenderCap {
     center: Point;
     centerDepth: number;
