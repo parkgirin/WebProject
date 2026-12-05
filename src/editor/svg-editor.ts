@@ -21,6 +21,11 @@ export function renderSvgEditor(
   const showShapeLayer = (shape: ArtShape) => shape.kind === "sphere" ? showSphereLayer
     : shape.kind === "line" ? showTubeLayer : showFaceLayer;
   const faceVisible = (face: Rig["faces"][number]) => face.visible !== false;
+  // A face participates in the renderer only when it is both individually
+  // enabled and present on screen.  Keeping this separate from faceVisible
+  // lets the global face layer remove its surfaces from geometry and masking,
+  // rather than merely hiding their SVG after they have affected the frame.
+  const screenFaceVisible = (face: Rig["faces"][number]) => showFaceLayer && faceVisible(face);
   const shapeVisible = (shape: ArtShape) => shape.visible !== false;
   const generatedSurfaceVisible = (surfaceId: string) => rig.surfaceVisibility?.[surfaceId] !== false;
   const bodyAttachmentShapeIds = new Set((rig.artShapes ?? [])
@@ -1263,7 +1268,7 @@ export function renderSvgEditor(
               // remain the visible boundary of the closed connection.
               groupId: torsoFace.groupId, order: getFaceOrder(rig, torsoFace) + .009,
             };
-            if (faceVisible(torsoFace)) {
+            if (screenFaceVisible(torsoFace)) {
               const registered = registerPolygonSurface(surface);
               registeredConnectionSurfaces.set(registered.id, registered);
             }
@@ -1329,7 +1334,7 @@ export function renderSvgEditor(
                 jointIds: [waist.id],
                 groupId: torsoFace.groupId, order: getFaceOrder(rig, torsoFace) + .019,
               };
-              if (faceVisible(torsoFace)) {
+              if (screenFaceVisible(torsoFace)) {
                 const registered = registerPolygonSurface(waistSurface);
                 registeredConnectionSurfaces.set(registered.id, registered);
               }
@@ -1425,7 +1430,7 @@ export function renderSvgEditor(
           jointIds: [waist.id, firstHip.id, secondHip.id],
           groupId: face.groupId, order: getFaceOrder(rig, face) + .009,
         };
-        if (faceVisible(face)) {
+        if (screenFaceVisible(face)) {
           const registered = registerPolygonSurface(surface);
           registeredConnectionSurfaces.set(registered.id, registered);
         }
@@ -1441,7 +1446,7 @@ export function renderSvgEditor(
     const torsoFace = rig.faces.find((face) => face.proceduralSurface === "torso");
     const connection = torsoFace?.proceduralConnection;
     if (torsoFace && connection?.start.type === "peer-group" && connection.end.type === "joint"
-      && faceVisible(torsoFace) && isGroupVisible(rig, torsoFace.groupId)) {
+      && screenFaceVisible(torsoFace) && isGroupVisible(rig, torsoFace.groupId)) {
       const startSection = connection.start;
       const endSection = connection.end;
       const shoulderGroup = rig.peerGroups.find((group) => group.id === startSection.peerGroupId);
@@ -1929,8 +1934,13 @@ export function renderSvgEditor(
     if (face.proceduralSurface !== "torso" && face.proceduralSurface !== "waist-hip") return [];
     const connection = face.proceduralConnection;
     if (!connection) return [];
-    return [connection.start, connection.end].flatMap((section) =>
-      section.type === "joint" ? [section.jointId] : []);
+    return [connection.start, connection.end].flatMap((section) => {
+      if (section.type === "joint") return [section.jointId];
+      // A peer section is the continuous frame's shared end just as much as
+      // a single joint is. Leaving its member outlines enabled produces the
+      // shoulder/hip circles as internal seams after the common tube pass.
+      return rig.peerGroups.find((group) => group.id === section.peerGroupId)?.jointIds ?? [];
+    });
   }));
 
   const jointItems = visibleJoints
@@ -2256,16 +2266,19 @@ export function renderSvgEditor(
     // so register its actual six-point surface and depth patches here.  This
     // makes the rendered torso a normal occlusion candidate for every sphere,
     // tube and polygon instead of a direct-SVG exception.
-    const registeredTorsoSurface = faceVisible(torsoFace)
+    const rendersTorsoSurface = screenFaceVisible(torsoFace);
+    const registeredTorsoSurface = rendersTorsoSurface
       ? requireRegisteredSurface(`face:${torsoFace.id}`) : null;
     if (registeredTorsoSurface && registeredTorsoSurface.kind !== "polygon") {
       throw new Error(`Torso surface must be registered as a polygon: face:${torsoFace.id}`);
     }
-    connectionSurfaceOccluders.push(...torsoPatches.map((patch) => ({
-      ...patch, jointIds: [left.id, right.id, waist.id],
-      groupId: torsoFace.groupId, order: getFaceOrder(rig, torsoFace),
-    })));
-    torsoConnectionSurfaces.push({ id: "torso", points });
+    if (rendersTorsoSurface) {
+      connectionSurfaceOccluders.push(...torsoPatches.map((patch) => ({
+        ...patch, jointIds: [left.id, right.id, waist.id],
+        groupId: torsoFace.groupId, order: getFaceOrder(rig, torsoFace),
+      })));
+      torsoConnectionSurfaces.push({ id: "torso", points });
+    }
     const waistCapsuleCircles = projectedJointCapsuleCircles(waist.id);
     const waistFramePoints = waistCapsuleCircles
       ? getOuterPoints(waistCapsuleCircles.flatMap((circle) => sampleCircle(circle)))
@@ -2579,7 +2592,7 @@ export function renderSvgEditor(
     );
     const visibleChestSpheres = chestSection.visible === false ? [] : chestSphereItems;
     const visibleChestTube = chestSection.visible === false ? [] : [chestTubeItem];
-    if (!faceVisible(torsoFace)) return [
+    if (!rendersTorsoSurface) return [
       ...shoulderChestTubeItems, ...chestWaistTubeItems,
       ...visibleChestTube, ...visibleChestSpheres, ...endpointOnlyItems,
     ];
@@ -2601,7 +2614,8 @@ export function renderSvgEditor(
     const firstHip = rig.joints.find((joint) => joint.id === hipGroup.jointIds[0]);
     const secondHip = rig.joints.find((joint) => joint.id === hipGroup.jointIds[1]);
     if (!firstHip || !secondHip) return [];
-    if (!faceVisible(face)) {
+    const rendersWaistHipSurface = screenFaceVisible(face);
+    if (!rendersWaistHipSurface) {
       const fill = escapeXml(resolveColor(rig, face.color, face.paletteId));
       return [0, 1].flatMap((index) => {
         const tube = registeredConnectionTubes.get(`waist-hip-tube:${index}`);

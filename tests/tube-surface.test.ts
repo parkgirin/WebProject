@@ -934,11 +934,34 @@ test("profile capsules shared by tubes merge into the continuous torso contour",
 
   assert.doesNotMatch(host.innerHTML, /data-joint-outline data-joint-id="waist"/);
   assert.doesNotMatch(host.innerHTML, /data-joint-outline data-joint-id="left-shoulder"/);
+  assert.doesNotMatch(host.innerHTML, /data-(?:shared-tube-)?joint-outline[^>]*data-joint-id="(?:left|right)-(?:shoulder|hip)"/);
   assert.doesNotMatch(host.innerHTML, /data-render-surface="face:torso"[\s\S]*?<polygon class="body-face-outline"/);
   assert.match(host.innerHTML, /data-render-surface="peer-capsule:shoulder-band"[\s\S]*?<path class="body-face-outline"/);
   assert.doesNotMatch(host.innerHTML, /data-render-surface="waist-hip-surface"[\s\S]*?<polygon class="body-face-outline"/);
   assert.match(host.innerHTML, /data-continuity-outline="torso-frame"/);
   assert.doesNotMatch(host.innerHTML, /data-capsule-chain-outline="shoulder-chest"/);
+});
+
+test("hiding the face layer leaves the torso's actual sphere and tube frame", () => {
+  const rig = createDefaultRig();
+  rig.elementLayers = { ...rig.elementLayers, faces: false };
+  const host = { innerHTML: "" } as SVGSVGElement;
+  const viewState: EditorViewState = {
+    outlinesVisible: true, hideSameJointEdges: true, selectedFaceId: null, selectedTarget: "joint",
+    inspectorTab: "selection", editBodyProportions: false, activeTool: "select", paintColor: "#dca27b",
+    paintPaletteId: null,
+  };
+
+  renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
+
+  // The global layer toggle removes face geometry before the mask/depth pass;
+  // it must not merely hide a finished torso skin with CSS.
+  assert.doesNotMatch(host.innerHTML, /data-render-surface="face:torso"/);
+  assert.doesNotMatch(host.innerHTML, /data-render-surface="(?:shoulder-chest|chest-waist|waist-hip)-surface"/);
+  assert.doesNotMatch(host.innerHTML, /data-surface-depth-occluder="face:torso"/);
+  assert.match(host.innerHTML, /data-render-surface="shoulder-chest-tube:0"/);
+  assert.match(host.innerHTML, /data-render-surface="chest-waist-tube:0"/);
+  assert.match(host.innerHTML, /data-render-surface="waist-hip-tube:0"/);
 });
 
 test("torso frame surfaces use one exposed contour without a torso-only mask", () => {

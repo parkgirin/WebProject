@@ -103,7 +103,7 @@ test("a joint can hide only its own output outline", () => {
   const render = () => renderSvgEditor(host, state.rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
   render();
   const before = host.innerHTML.match(/class="body-joint-outline"/g)?.length ?? 0;
-  state.setJointsOutlineVisible(["left-shoulder"], false);
+  state.setJointsOutlineVisible(["left-wrist"], false);
   render();
   assert.equal(host.innerHTML.match(/class="body-joint-outline"/g)?.length ?? 0, before - 1);
 });
