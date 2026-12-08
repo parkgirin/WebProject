@@ -85,6 +85,7 @@ export function renderInspector(
   const groupOrder = (_groupId: string | undefined) => 0;
   const elementLayers = state.rig.elementLayers ?? { spheres: true, tubes: true, faces: true };
   const isTubeFace = (face: typeof selectedFace) => Boolean(face.cameraFacingLimb || face.proceduralSurface === "peer-capsule");
+  const selectedFaceKind = isTubeFace(selectedFace) ? "튜브" : "면";
   const derivedLayerItems = state.rig.peerGroups.flatMap((group) => (group.derivedCapsules ?? [])
     .map((section) => ({ group, section })));
   const generatedPeerTubeItems = state.rig.peerGroups.filter((group) => group.virtualCapsule
@@ -132,7 +133,7 @@ export function renderInspector(
 
   const targetSummary = `
     <div class="selection-target-summary is-${selectedTargetType}">
-      <span class="target-kind is-${selectedTargetType}">${selectedDerivedCapsule || selectedPeerCapsule ? "가상 캡슐" : selectedTargetType === "joint" ? "관절" : selectedTargetType === "face" ? "면" : "도형"}</span>
+      <span class="target-kind is-${selectedTargetType}">${selectedDerivedCapsule || selectedPeerCapsule ? "가상 캡슐" : selectedTargetType === "joint" ? "관절" : selectedTargetType === "face" ? selectedFaceKind : "도형"}</span>
       <div><small>현재 편집 대상</small><strong>${escapeHtml(selectedTargetName)}</strong></div>
     </div>`;
 
@@ -1211,6 +1212,7 @@ function renderPoseNavigator(
   selection: EditorSelection,
   viewState: EditorViewState,
 ): string {
+  const isTubeFace = (face: typeof state.rig.faces[number]) => Boolean(face.cameraFacingLimb || face.proceduralSurface === "peer-capsule");
   const selectedJointIds = new Set(selection.jointIds);
   const connectedFaces = state.rig.faces.filter((face) => {
     const connectedJointIds = new Set<string>();
@@ -1253,6 +1255,8 @@ function renderPoseNavigator(
   const shortcutFaceId = connectedFaces.some((face) => face.id === viewState.selectedFaceId)
     ? viewState.selectedFaceId
     : connectedFaces[0]?.id ?? "";
+  const selectedFace = state.rig.faces.find((face) => face.id === viewState.selectedFaceId);
+  const selectedFaceKind = selectedFace && isTubeFace(selectedFace) ? "튜브" : "면";
   const mode = viewState.poseNavigatorMode ?? "current";
   const yRotation = toSignedAngle(viewState.poseNavigatorYRotation ?? 0);
   const restPoints = new Map<string, { x: number; y: number; z: number }>();
@@ -1303,7 +1307,7 @@ function renderPoseNavigator(
   return `
     <section class="pose-picker" aria-label="기본 포즈 관절 선택기">
       <div class="section-heading">
-        <div><span class="eyebrow">SELECT TARGET</span><h2>관절 및 면 선택</h2></div>
+        <div><span class="eyebrow">SELECT TARGET</span><h2>관절 및 요소 선택</h2></div>
         <span>${selection.jointIds.length > 1 ? `${selection.jointIds.length}개 선택` : `${mode === "rest" ? "기본 포즈" : "현재 상태"} · Y ${yRotation}°`}</span>
       </div>
       <div class="pose-navigator-controls">
@@ -1326,13 +1330,13 @@ function renderPoseNavigator(
         </div>
         <div class="pose-picker-current">
           <span class="eyebrow">CURRENT</span>
-          <strong>${viewState.selectedTarget === "joint" ? `관절: ${escapeHtml(selection.jointId ?? "선택 없음")}` : `면: ${escapeHtml(viewState.selectedFaceId)}`}</strong>
-          <select class="pose-face-shortcut${viewState.selectedTarget === "face" ? " is-selected" : ""}" data-face-shortcut aria-label="선택 관절에 연결된 면 선택"${connectedFaces.length ? "" : " disabled"}>
+          <strong>${viewState.selectedTarget === "joint" ? `관절: ${escapeHtml(selection.jointId ?? "선택 없음")}` : `${selectedFaceKind}: ${escapeHtml(viewState.selectedFaceId)}`}</strong>
+          <select class="pose-face-shortcut${viewState.selectedTarget === "face" ? " is-selected" : ""}" data-face-shortcut aria-label="선택 관절에 연결된 요소 선택"${connectedFaces.length ? "" : " disabled"}>
             ${connectedFaces.length
-              ? connectedFaces.map((face) => `<option value="${escapeHtml(face.id)}"${face.id === shortcutFaceId ? " selected" : ""}>연결 면: ${escapeHtml(face.id)}</option>`).join("")
-              : `<option value="">연결된 면 없음</option>`}
+              ? connectedFaces.map((face) => `<option value="${escapeHtml(face.id)}"${face.id === shortcutFaceId ? " selected" : ""}>연결 ${isTubeFace(face) ? "튜브" : "면"}: ${escapeHtml(face.id)}</option>`).join("")
+              : `<option value="">연결된 요소 없음</option>`}
           </select>
-          <small>선택 관절 연결 면 ${connectedFaces.length}개 · Shift+클릭으로 다중 선택</small>
+          <small>선택 관절 연결 요소 ${connectedFaces.length}개 · Shift+클릭으로 다중 선택</small>
         </div>
       </div>
     </section>`;

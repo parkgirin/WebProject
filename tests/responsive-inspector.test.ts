@@ -129,8 +129,25 @@ test("the face shortcut lists only faces connected to the selected joints", () =
   assert.match(faceSelect, /right-upper-arm/);
   assert.match(faceSelect, /right-lower-arm/);
   assert.doesNotMatch(faceSelect, /left-upper-arm/);
-  assert.doesNotMatch(faceSelect, />연결 면: torso</);
-  assert.match(element.innerHTML, /선택 관절 연결 면 2개/);
+  assert.doesNotMatch(faceSelect, />연결 (?:면|튜브): torso</);
+  assert.match(faceSelect, />연결 튜브: right-upper-arm</);
+  assert.match(element.innerHTML, /선택 관절 연결 요소 2개/);
+});
+
+test("the neck is presented as a tube rather than a surface", () => {
+  const state = new RigState(createDefaultRig());
+  const element = {
+    dataset: {} as Record<string, string>, innerHTML: "",
+    querySelector: () => null, querySelectorAll: () => [],
+  } as unknown as HTMLElement;
+
+  renderInspector(element, state,
+    { jointId: "head", axisId: null, jointIds: ["head"] }, () => {},
+    { ...viewState, selectedTarget: "face", selectedFaceId: "neck" }, () => {});
+
+  assert.match(element.innerHTML, /<span class="target-kind is-face">튜브<\/span>/);
+  assert.match(element.innerHTML, /튜브: neck/);
+  assert.match(element.innerHTML, />연결 튜브: neck</);
 });
 
 test("the torso face exposes independent axis expansion controls", () => {
