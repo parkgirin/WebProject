@@ -5,25 +5,35 @@ export const DEFAULT_HEAD_VERTICAL_OFFSET = -8;
 export const DEFAULT_FACE_FRAME_RADIUS = 52;
 export const DEFAULT_FACE_FRAME_FORWARD_OFFSET = 58;
 export const DEFAULT_FACE_PROFILE_EDGE_RADIUS = 1;
+export const DEFAULT_FACE_NOSE_RADIUS = 6;
+export const DEFAULT_FACE_NOSE_BRIDGE_RADIUS = 4;
+export const DEFAULT_FACE_FOREHEAD_RADIUS = 14;
+export const DEFAULT_FACE_JAW_HINGE_RADIUS = 6;
 export const DEFAULT_FACE_FRONT_CHIN_RADIUS = 14;
-export const DEFAULT_FACE_JAW_RADIUS = DEFAULT_FACE_FRONT_CHIN_RADIUS;
+export const DEFAULT_FACE_JAW_RADIUS = 11;
 export const DEFAULT_FACE_CHIN_CENTER = { x: 0, y: 54, z: 40 } as const;
 export const DEFAULT_FACE_JAW_DEPTH = 7.5;
 
 export const DEFAULT_FACE_PROFILE_POINTS = [
-  { id: "upper-attach", y: -51, z: 7.5 },
-  { id: "forehead", y: -43, z: 45.5 },
-  { id: "nose-bridge", y: 5.5, z: 54 },
-  { id: "nose-tip", y: 15.5, z: 70 },
+  // Start at the crown of the skull. Its tube to the forehead sphere uses
+  // the shared external-tangent capsule boundary, never a centre-to-centre cut.
+  { id: "upper-attach", y: -52, z: 0 },
+  { id: "forehead", y: -32, z: 45.5, radius: DEFAULT_FACE_FOREHEAD_RADIUS },
+  { id: "nose-bridge", y: 5.5, z: 54, radius: DEFAULT_FACE_NOSE_BRIDGE_RADIUS },
+  // A real sphere keeps the nose-to-chin profile connection on the shared
+  // sphere/tube rendering path instead of reducing it to a thin line.
+  { id: "nose-tip", y: 15.5, z: 61, radius: DEFAULT_FACE_NOSE_RADIUS },
   { id: "chin", y: DEFAULT_FACE_CHIN_CENTER.y, z: DEFAULT_FACE_CHIN_CENTER.z },
   { id: "lower-attach", y: 49.5, z: DEFAULT_FACE_JAW_DEPTH },
 ] as const;
 
 export const DEFAULT_FACE_FRONT_POINTS = [
   { id: "left-attach", x: -48, y: 20, z: 0 },
-  { id: "left-jaw", x: -29, y: 46, z: DEFAULT_FACE_JAW_DEPTH, radius: DEFAULT_FACE_JAW_RADIUS },
+  { id: "left-hinge", x: -34, y: 34, z: 4, radius: DEFAULT_FACE_JAW_HINGE_RADIUS },
+  { id: "left-jaw", x: -26, y: 47, z: DEFAULT_FACE_JAW_DEPTH, radius: DEFAULT_FACE_JAW_RADIUS },
   { id: "chin", ...DEFAULT_FACE_CHIN_CENTER, radius: DEFAULT_FACE_FRONT_CHIN_RADIUS },
-  { id: "right-jaw", x: 29, y: 46, z: DEFAULT_FACE_JAW_DEPTH, radius: DEFAULT_FACE_JAW_RADIUS },
+  { id: "right-jaw", x: 26, y: 47, z: DEFAULT_FACE_JAW_DEPTH, radius: DEFAULT_FACE_JAW_RADIUS },
+  { id: "right-hinge", x: 34, y: 34, z: 4, radius: DEFAULT_FACE_JAW_HINGE_RADIUS },
   { id: "right-attach", x: 48, y: 20, z: 0 },
 ] as const;
 
@@ -39,6 +49,8 @@ const INTERIM_FACE_FRONT_JAW_Y = 48;
 const INTERIM_FACE_FRONT_CHIN_Y = 52;
 const PRE_PROPORTION_FACE_FRONT_JAW_Y = 46;
 const PROPORTION_FACE_FRONT_JAW_Y = 50;
+const PREVIOUS_FACE_NOSE_RADIUS = 10;
+const PREVIOUS_FACE_NOSE_DEPTH = 70;
 
 export function createDefaultFaceFrameJoint(headZ: number): Joint {
   const z = headZ + DEFAULT_FACE_FRAME_FORWARD_OFFSET;
@@ -82,7 +94,7 @@ export function createDefaultFaceProfileJoints(headZ: number): Joint[] {
       baseOffset: { x: 0, y: point.y, z: point.z - DEFAULT_FACE_FRAME_FORWARD_OFFSET },
       localRotation: 0,
       isVirtual: true,
-      radius: DEFAULT_FACE_PROFILE_EDGE_RADIUS,
+      radius: "radius" in point ? point.radius : DEFAULT_FACE_PROFILE_EDGE_RADIUS,
       axes: [{ id: "point", angle: 0, length: DEFAULT_FACE_PROFILE_EDGE_RADIUS, pointSides: [1] }],
       renderOrder: 31,
       guideVisible: false,
@@ -159,9 +171,37 @@ function createFrameFace(
 }
 
 export function createDefaultFaceFrameFaces(): Face[] {
+  const noseJawFace: Face = {
+    id: "face-nose-jaw",
+    vertices: [
+      { jointId: "face-profile-nose-tip", axisId: "point", side: 1 },
+      { jointId: "face-front-left-jaw", axisId: "point", side: 1 },
+      { jointId: "face-front-chin", axisId: "point", side: 1 },
+      { jointId: "face-front-right-jaw", axisId: "point", side: 1 },
+    ],
+    hiddenOutlineEdges: [0, 1, 2, 3],
+    rotationTarget: { type: "child", childJointId: "head" },
+    groupId: "head",
+    layerOrder: 33,
+    orderOffset: 0,
+  };
+  const noseHingeEdges: Face[] = ["left", "right"].map((side) => ({
+    id: `face-nose-jaw-edge-nose-${side}-hinge`,
+    cameraFacingLimb: {
+      startJointId: "face-profile-nose-tip",
+      endJointId: `face-front-${side}-hinge`,
+    },
+    rotationTarget: { type: "child", childJointId: `face-front-${side}-hinge` },
+    groupId: "head",
+    layerOrder: 34,
+    vertices: [],
+    orderOffset: 0,
+  }));
   return [
     ...createFrameFace("face-profile", "face-profile", DEFAULT_FACE_PROFILE_POINTS),
     ...createFrameFace("face-front", "face-front", DEFAULT_FACE_FRONT_POINTS),
+    noseJawFace,
+    ...noseHingeEdges,
   ];
 }
 
@@ -242,17 +282,36 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
               || existing.y === PROPORTION_FACE_FRONT_JAW_Y)))
         && (Math.abs(existing.z - head.z - LEGACY_FACE_FRONT_JAW_Z) < 1e-9
           || Math.abs(existing.z - head.z - DEFAULT_FACE_JAW_DEPTH) < 1e-9);
+      const previousFrontAttach = (existing.id === "face-front-left-attach"
+        || existing.id === "face-front-right-attach")
+        && Math.abs(Math.abs(existing.x) - 48) < 1e-9 && existing.y === 20
+        && Math.abs(existing.z - head.z) < 1e-9;
+      const previousFrontHinge = (existing.id === "face-front-left-hinge"
+        || existing.id === "face-front-right-hinge")
+        && ((Math.abs(Math.abs(existing.x) - 43) < 1e-9 && existing.radius === 9)
+          || (Math.abs(Math.abs(existing.x) - 42) < 1e-9 && existing.radius === 9)
+          || (Math.abs(Math.abs(existing.x) - 37) < 1e-9 && existing.radius === 7))
+        && existing.y === 34 && Math.abs(existing.z - head.z - 4) < 1e-9;
+      const previousFrontJaw = (existing.id === "face-front-left-jaw"
+        || existing.id === "face-front-right-jaw")
+        && ((Math.abs(Math.abs(existing.x) - 29) < 1e-9 && existing.y === 46
+          && existing.radius === DEFAULT_FACE_FRONT_CHIN_RADIUS)
+          || (Math.abs(Math.abs(existing.x) - 25) < 1e-9 && existing.y === 47
+            && existing.radius === DEFAULT_FACE_JAW_RADIUS))
+        && Math.abs(existing.z - head.z - DEFAULT_FACE_JAW_DEPTH) < 1e-9;
       const legacyFrontChin = existing.id === "face-front-chin"
         && existing.x === 0
         && (existing.y === LEGACY_FACE_FRONT_CHIN_Y || existing.y === INTERIM_FACE_FRONT_CHIN_Y)
         && Math.abs(existing.z - head.z - DEFAULT_FACE_CHIN_CENTER.z) < 1e-9
         && existing.radius === DEFAULT_FACE_FRONT_CHIN_RADIUS;
-      if (legacyFrontAttach || legacyFrontJaw || legacyFrontChin) {
+      if (legacyFrontAttach || legacyFrontJaw || legacyFrontChin
+        || previousFrontAttach || previousFrontHinge || previousFrontJaw) {
         existing.x = joint.x;
         existing.y = joint.y;
         existing.z = joint.z;
         existing.baseZ = joint.baseZ;
         existing.baseOffset = joint.baseOffset;
+        existing.radius = joint.radius;
       }
       const stockFrontJaw = (existing.id === "face-front-left-jaw"
         || existing.id === "face-front-right-jaw")
@@ -260,8 +319,66 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
         && existing.y === joint.y
         && Math.abs(existing.z - joint.z) < 1e-9;
       if (stockFrontJaw && existing.radius === DEFAULT_FACE_PROFILE_EDGE_RADIUS) {
-        existing.radius = DEFAULT_FACE_JAW_RADIUS;
+        existing.radius = joint.radius;
         existing.bodyVisible = true;
+      }
+      const stockNose = existing.id === "face-profile-nose-tip"
+        && existing.x === joint.x && existing.y === joint.y && Math.abs(existing.z - joint.z) < 1e-9;
+      if (stockNose && existing.radius === DEFAULT_FACE_PROFILE_EDGE_RADIUS) {
+        existing.radius = DEFAULT_FACE_NOSE_RADIUS;
+        existing.bodyVisible = true;
+      }
+      const stockNoseBridge = existing.id === "face-profile-nose-bridge"
+        && existing.x === joint.x && existing.y === joint.y && Math.abs(existing.z - joint.z) < 1e-9;
+      if (stockNoseBridge && existing.radius === DEFAULT_FACE_PROFILE_EDGE_RADIUS) {
+        existing.radius = DEFAULT_FACE_NOSE_BRIDGE_RADIUS;
+        existing.bodyVisible = true;
+      }
+      const stockForehead = existing.id === "face-profile-forehead"
+        && existing.x === joint.x && existing.y === joint.y && Math.abs(existing.z - joint.z) < 1e-9;
+      if (stockForehead && existing.radius === DEFAULT_FACE_PROFILE_EDGE_RADIUS) {
+        existing.radius = DEFAULT_FACE_FOREHEAD_RADIUS;
+        existing.bodyVisible = true;
+      }
+      const previousStockForehead = existing.id === "face-profile-forehead"
+        && existing.x === joint.x && existing.y === -43 && Math.abs(existing.z - joint.z) < 1e-9
+        && existing.radius === 8;
+      if (previousStockForehead) {
+        existing.y = joint.y;
+        existing.baseOffset = joint.baseOffset;
+        existing.radius = DEFAULT_FACE_FOREHEAD_RADIUS;
+      }
+      const loweredStockForehead = existing.id === "face-profile-forehead"
+        && existing.x === joint.x && existing.y === joint.y && Math.abs(existing.z - joint.z) < 1e-9
+        && (existing.radius === 8 || existing.radius === 11);
+      if (loweredStockForehead) existing.radius = DEFAULT_FACE_FOREHEAD_RADIUS;
+      const previousRoundedForehead = existing.id === "face-profile-forehead"
+        && existing.x === joint.x && existing.y === -38 && Math.abs(existing.z - joint.z) < 1e-9
+        && existing.radius === 11;
+      if (previousRoundedForehead) {
+        existing.y = joint.y;
+        existing.baseOffset = joint.baseOffset;
+        existing.radius = DEFAULT_FACE_FOREHEAD_RADIUS;
+      }
+      const previousUpperAttach = existing.id === "face-profile-upper-attach"
+        && existing.x === joint.x && existing.y === -51
+        && Math.abs(existing.z - head.z - 7.5) < 1e-9
+        && existing.radius === DEFAULT_FACE_PROFILE_EDGE_RADIUS;
+      if (previousUpperAttach) {
+        existing.y = joint.y;
+        existing.z = joint.z;
+        existing.baseZ = joint.baseZ;
+        existing.baseOffset = joint.baseOffset;
+      }
+      const previousStockNose = existing.id === "face-profile-nose-tip"
+        && existing.x === joint.x && existing.y === joint.y
+        && Math.abs(existing.z - head.z - PREVIOUS_FACE_NOSE_DEPTH) < 1e-9
+        && existing.radius === PREVIOUS_FACE_NOSE_RADIUS;
+      if (previousStockNose) {
+        existing.z = joint.z;
+        existing.baseZ = joint.baseZ;
+        existing.baseOffset = joint.baseOffset;
+        existing.radius = DEFAULT_FACE_NOSE_RADIUS;
       }
       if (existing.radius <= .01) {
         existing.radius = DEFAULT_FACE_PROFILE_EDGE_RADIUS;
@@ -273,6 +390,16 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
       }
     }
   }
+  const foreheadJoint = rig.joints.find((joint) => joint.id === "face-profile-forehead");
+  if (foreheadJoint && foreheadJoint.parentJointId === "face-profile-upper-attach"
+    && foreheadJoint.x === 0 && foreheadJoint.y === 20
+    && Math.abs(foreheadJoint.z - head.z - 45.5) < 1e-9
+    && foreheadJoint.radius === DEFAULT_FACE_FOREHEAD_RADIUS) {
+    foreheadJoint.parentJointId = "face-frame";
+    foreheadJoint.y = -32;
+    foreheadJoint.baseOffset = { x: 0, y: -32, z: 45.5 - DEFAULT_FACE_FRAME_FORWARD_OFFSET };
+  }
+  rig.peerGroups = rig.peerGroups.filter((group) => group.id !== "face-crown-forehead-capsule");
 
   // The first frame prototype was a flat front plane. Replace it with one
   // sagittal profile so the side silhouette can be authored before width.
@@ -280,6 +407,18 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
   const existingFaceIds = new Set(rig.faces.map((face) => face.id));
   for (const face of createDefaultFaceFrameFaces()) {
     if (!existingFaceIds.has(face.id)) rig.faces.push(face);
+  }
+  const frontFace = rig.faces.find((face) => face.id === "face-front");
+  const legacyFrontIds = [
+    "face-front-left-attach", "face-front-left-jaw", "face-front-chin",
+    "face-front-right-jaw", "face-front-right-attach",
+  ];
+  if (frontFace && frontFace.vertices.length === legacyFrontIds.length
+    && frontFace.vertices.every((vertex, index) => vertex.jointId === legacyFrontIds[index])) {
+    frontFace.vertices = DEFAULT_FACE_FRONT_POINTS.map((point) => ({
+      jointId: getFramePointJointId("face-front", point.id), axisId: "point", side: 1 as const,
+    }));
+    frontFace.hiddenOutlineEdges = DEFAULT_FACE_FRONT_POINTS.map((_, index) => index);
   }
   for (const { faceId, prefix, points } of [
     { faceId: "face-profile", prefix: "face-profile-", points: DEFAULT_FACE_PROFILE_POINTS },

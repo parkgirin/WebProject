@@ -10,6 +10,10 @@ import {
   DEFAULT_FACE_FRAME_RADIUS,
   DEFAULT_FACE_CHIN_CENTER,
   DEFAULT_FACE_FRONT_CHIN_RADIUS,
+  DEFAULT_FACE_JAW_HINGE_RADIUS,
+  DEFAULT_FACE_NOSE_RADIUS,
+  DEFAULT_FACE_NOSE_BRIDGE_RADIUS,
+  DEFAULT_FACE_FOREHEAD_RADIUS,
   DEFAULT_FACE_FRONT_POINTS,
   DEFAULT_FACE_JAW_DEPTH,
   DEFAULT_FACE_JAW_RADIUS,
@@ -132,12 +136,25 @@ test("the smaller head sphere leaves the forward face frame in the side silhouet
   assert.ok(Math.max(...frameSurface.map((point) => point.x)) > headCenter.x + DEFAULT_HEAD_SPHERE_RADIUS);
   const frameJoints = rig.joints.filter((joint) => joint.id.startsWith("face-profile-"));
   assert.equal(frameJoints.length, DEFAULT_FACE_PROFILE_POINTS.length - 1);
-  assert.ok(frameJoints.every((joint) => joint.bodyVisible
-    && joint.radius === DEFAULT_FACE_PROFILE_EDGE_RADIUS));
+  assert.ok(frameJoints.every((joint) => joint.bodyVisible));
+  assert.equal(frameJoints.find((joint) => joint.id === "face-profile-nose-tip")?.radius,
+    DEFAULT_FACE_NOSE_RADIUS);
+  assert.equal(frameJoints.find((joint) => joint.id === "face-profile-nose-bridge")?.radius,
+    DEFAULT_FACE_NOSE_BRIDGE_RADIUS);
+  assert.equal(frameJoints.find((joint) => joint.id === "face-profile-forehead")?.radius,
+    DEFAULT_FACE_FOREHEAD_RADIUS);
+  assert.ok(frameJoints.filter((joint) => ![
+    "face-profile-forehead", "face-profile-nose-tip", "face-profile-nose-bridge",
+  ].includes(joint.id))
+    .every((joint) => joint.radius === DEFAULT_FACE_PROFILE_EDGE_RADIUS));
   assert.equal(rig.faces.filter((candidate) => candidate.id.startsWith("face-profile-edge-")).length,
     DEFAULT_FACE_PROFILE_POINTS.length - 1);
   assert.equal(face.vertices.find((vertex) => vertex.jointId === "face-front-chin")?.jointId,
     "face-front-chin");
+  const forehead = rig.joints.find((joint) => joint.id === "face-profile-forehead")!;
+  assert.equal(forehead.parentJointId, "face-frame");
+  assert.equal(forehead.y, -32);
+  assert.equal(rig.peerGroups.some((group) => group.id === "face-crown-forehead-capsule"), false);
 
   const host = { innerHTML: "" } as SVGSVGElement;
   const viewState: EditorViewState = {
@@ -153,6 +170,16 @@ test("the smaller head sphere leaves the forward face frame in the side silhouet
       `data-render-surface="face:${edge.id}" data-render-primitive="line"`,
     ));
   }
+  assert.match(host.innerHTML,
+    /data-render-surface="joint:face-profile-nose-tip" data-render-primitive="point"/);
+  assert.match(host.innerHTML,
+    /data-render-surface="joint:face-profile-nose-bridge" data-render-primitive="point"/);
+  assert.match(host.innerHTML,
+    /data-render-surface="joint:face-profile-forehead" data-render-primitive="point"/);
+  assert.match(host.innerHTML,
+    /data-render-surface="face:face-profile-edge-nose-bridge-nose-tip" data-render-primitive="line"/);
+  assert.match(host.innerHTML,
+    /data-render-surface="face:face-profile-edge-nose-tip-chin" data-render-primitive="line"/);
 });
 
 test("the front face frame extends the sphere into a symmetric jaw silhouette", () => {
@@ -197,6 +224,9 @@ test("the front face frame extends the sphere into a symmetric jaw silhouette", 
   const chin = frontJoints.find((joint) => joint.id === "face-front-chin")!;
   assert.equal(chin.radius, DEFAULT_FACE_FRONT_CHIN_RADIUS);
   assert.ok(chin.y + chin.radius > DEFAULT_HEAD_SPHERE_RADIUS);
+  for (const id of ["face-front-left-hinge", "face-front-right-hinge"]) {
+    assert.equal(frontJoints.find((joint) => joint.id === id)?.radius, DEFAULT_FACE_JAW_HINGE_RADIUS);
+  }
   assert.equal(sphere.vertices[0].source, "joint-center");
   if (sphere.vertices[0].source === "joint-center") {
     const top = (sphere.vertices[0].offsetY ?? 0) - sphere.radius!;
@@ -233,6 +263,12 @@ test("the front face frame extends the sphere into a symmetric jaw silhouette", 
   for (const id of ["face-front-left-jaw", "face-front-chin", "face-front-right-jaw"]) {
     assert.match(host.innerHTML, new RegExp(
       `data-render-surface="joint:${id}" data-render-primitive="point"`,
+    ));
+  }
+  assert.match(host.innerHTML, /data-render-surface="face:face-nose-jaw" data-render-primitive="face"/);
+  for (const side of ["left", "right"]) {
+    assert.match(host.innerHTML, new RegExp(
+      `data-render-surface="face:face-nose-jaw-edge-nose-${side}-hinge" data-render-primitive="line"`,
     ));
   }
 });
@@ -300,8 +336,8 @@ test("the first front frame depths migrate onto the sphere and side jaw depth", 
     assert.equal(jaw.z - state.getJoint("head").z, DEFAULT_FACE_JAW_DEPTH);
     assert.equal(jaw.baseOffset?.z, DEFAULT_FACE_JAW_DEPTH - DEFAULT_FACE_FRAME_FORWARD_OFFSET);
     assert.equal(jaw.radius, DEFAULT_FACE_JAW_RADIUS);
-    assert.equal(Math.abs(jaw.x), 29);
-    assert.equal(jaw.y, 46);
+    assert.equal(Math.abs(jaw.x), 26);
+    assert.equal(jaw.y, 47);
   }
   assert.equal(state.getJoint("face-front-chin").y, DEFAULT_FACE_CHIN_CENTER.y);
 });
