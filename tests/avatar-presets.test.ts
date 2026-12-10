@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { applyAvatarProportionPreset, AVATAR_PROPORTION_PRESETS, DEFAULT_AVATAR_PRESET_ID, getAvatarProportionPreset } from "../src/presets/avatar-presets.ts";
 import { createDefaultRig } from "../src/rig/default-rig.ts";
+import { DEFAULT_HEAD_SPHERE_RADIUS } from "../src/rig/head-silhouette.ts";
 import { captureBodyRelativePose } from "../src/rig/body-relative-pose.ts";
 import { getJointParentWorldTransform, getJointWorldTransform } from "../src/rig/geometry.ts";
 import { RigState, validateRig } from "../src/rig/rig-state.ts";
@@ -82,7 +83,7 @@ test("all seven avatar presets apply their app dimensions to a valid rig", () =>
     close(distance(state, "left-knee", "left-ankle"), preset.lowerLegLength);
     const headShape = state.rig.artShapes?.find((shape) => shape.id === "head-base");
     assert.equal(headShape?.kind, "sphere");
-    close(headShape?.radius ?? 0, 60);
+    close(headShape?.radius ?? 0, DEFAULT_HEAD_SPHERE_RADIUS);
     const leftShoulder = getJointWorldTransform(state.rig, "left-shoulder");
     const leftElbow = getJointWorldTransform(state.rig, "left-elbow");
     const leftWrist = getJointWorldTransform(state.rig, "left-wrist");

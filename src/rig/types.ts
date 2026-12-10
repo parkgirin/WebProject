@@ -204,6 +204,8 @@ export interface Face {
   /** Output visibility. Missing values from older projects are visible. */
   visible?: boolean;
   vertices: JointPointRef[];
+  /** Polygon edge indexes omitted from the output stroke while retaining the closed fill. */
+  hiddenOutlineEdges?: number[];
   /** Procedural surfaces retain face styling/selection without authored axis endpoints. */
   proceduralSurface?: "torso" | "peer-capsule" | "waist-hip";
   /** Sections joined by a procedural torso connection, independent of anatomical ids. */

@@ -351,7 +351,7 @@ test("head, neck-base, and torso clip the neck through shared local-depth masks"
   assert.match(host.innerHTML, /data-connected-sphere-outline-face-id="neck"/);
   assert.match(host.innerHTML, /data-connected-sphere-tube-outline[^>]*data-face-outline-id="neck"/);
   const neckTubeMask = host.innerHTML.match(/<mask[^>]*data-tube-occlusion-face-id="neck"[^>]*>([\s\S]*?)<\/mask>/)?.[1] ?? "";
-  assert.doesNotMatch(neckTubeMask, /data-tube-depth-occluder="shape:head-base"/);
+  assert.match(neckTubeMask, /data-tube-depth-occluder="shape:head-base"/);
   assert.doesNotMatch(host.innerHTML, /data-capsule-chain-outline="shoulder-chest"/);
   assert.match(host.innerHTML, /<mask[^>]*data-polygon-tube-occlusion-face-id="neck"/);
   assert.doesNotMatch(host.innerHTML, /data-polygon-depth-occluder="peer-capsule:shoulder-band"/);
@@ -361,11 +361,7 @@ test("head, neck-base, and torso clip the neck through shared local-depth masks"
   const neckEnd = host.innerHTML.indexOf('data-render-surface="', neckStart + 30);
   const neckMarkup = host.innerHTML.slice(neckStart, neckEnd >= 0 ? neckEnd : undefined);
   assert.match(neckMarkup, /data-tube-cap="end"/);
-  const intersection = host.innerHTML.match(/data-surface-intersection-face-id="neck" d="([^"]+)"/)?.[1] ?? "";
-  assert.match(intersection, /^M [^Q]+ Q /);
-  assert.doesNotMatch(intersection, / L /);
-  const intersectionTag = host.innerHTML.match(/<path class="body-face-outline surface-intersection-curve"[^>]*data-surface-intersection-face-id="neck"[^>]*\/>/)?.[0] ?? "";
-  assert.doesNotMatch(intersectionTag, /mask="url\(#tube-surface-occlusion-mask-/);
+  assert.doesNotMatch(host.innerHTML, /data-surface-intersection-face-id="neck"/);
   assert.doesNotMatch(host.innerHTML, /data-tube-section-face-id="neck"/);
   assert.doesNotMatch(host.innerHTML, /data-surface-occlusion-face-id="left-upper-arm"/);
 });

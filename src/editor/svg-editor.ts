@@ -1,4 +1,4 @@
-import type { ArtCompositeMode, ArtShape, ArtShapeVertex, Rig } from "../rig/types.ts";
+import type { ArtCompositeMode, ArtShape, ArtShapeVertex, Face, Rig } from "../rig/types.ts";
 import { getArtShapeVertexPoint, getAxisPoint, getAxisWorldAngle, getCameraBasis, getCameraFacingFaceSurface, getCameraZ, getFacePoints, getJointParentWorldTransform, getJointViewRadius, getJointWorldTransform, getPeerGroupPivot, getProjectedTubeGeometry, getProjectionScale, projectPoint, projectSphereCircle, type Point, type Point3, type ProjectedCircle, type ProjectedTubeGeometry } from "../rig/geometry.ts";
 import { boundsOf, boundsOverlap, polygonDepthAt, renderPrimitiveOf, sphereDepthAt, surfaceDepthRange, tubeCapDepthAt, tubeCoordinatesAt, tubeDepthAt, vectorGraphicElementOf, type CapsuleSurfaceSet, type PolygonRenderSurface, type RenderSurface, type SphereRenderSurface, type TubeRenderSurface } from "../rig/surface-geometry.ts";
 import type { EditorSelection, EditorViewState } from "./types.ts";
@@ -631,7 +631,8 @@ export function renderSvgEditor(
     && (face.cameraFacingLimb ? showTubeLayer : showFaceLayer)
     && isGroupVisible(rig, face.groupId));
   const tubeGeometries = new Map<string, ProjectedTubeGeometry>();
-  const visibleFaces = faceDefinitions.flatMap((face) => {
+  const visibleFaces: Array<{ face: Face; points: Point[]; depths?: number[] }> = faceDefinitions.flatMap(
+    (face): Array<{ face: Face; points: Point[]; depths?: number[] }> => {
     if (face.cameraFacingLimb) {
       const geometry = projectedJointTubeGeometry(
         face.cameraFacingLimb.startJointId,
@@ -641,8 +642,14 @@ export function renderSvgEditor(
       tubeGeometries.set(face.id, geometry);
       return [{ face, points: geometry.side }];
     }
-    return [{ face, points: getCameraFacingFaceSurface(rig, face).map((point) => project(point, point.z)) }];
-  });
+    const surface = getCameraFacingFaceSurface(rig, face);
+    return [{
+      face,
+      points: surface.map((point) => project(point, point.z)),
+      depths: surface.map((point) => getCameraZ(rig, point, point.z)),
+    }];
+    },
+  );
   const terminalTubeFaceIds = new Set(visibleFaces.flatMap(({ face }) => {
     if (!face.cameraFacingLimb) return [];
     const { endJointId } = face.cameraFacingLimb;
@@ -1101,15 +1108,17 @@ export function renderSvgEditor(
       bounds: boundsOf(facePoints), jointIds: [], groupId: shape.groupId, order: shape.layerOrder,
     });
   }
-  for (const { face, points } of visibleFaces) {
+  for (const { face, points, depths } of visibleFaces) {
     if (face.cameraFacingLimb || points.length < 3) continue;
     const jointIds = [...new Set(face.vertices.map((vertex) => vertex.jointId))];
-    const depth = jointIds.reduce((sum, jointId) => sum + renderedDepthOf(jointId), 0) / Math.max(1, jointIds.length);
+    const depth = depths?.length
+      ? depths.reduce((sum, value) => sum + value, 0) / depths.length
+      : jointIds.reduce((sum, jointId) => sum + renderedDepthOf(jointId), 0) / Math.max(1, jointIds.length);
     registerPolygonSurface({
       kind: "polygon",
       id: `face:${face.id}`,
       points,
-      patches: [{ id: `face:${face.id}:patch`, points, depth }],
+      patches: [{ id: `face:${face.id}:patch`, points, depth, ...(depths ? { depths } : {}) }],
       bounds: boundsOf(points),
       jointIds,
       groupId: face.groupId,
@@ -2905,6 +2914,7 @@ export function renderSvgEditor(
       : points.map((point, index) => {
           const nextIndex = (index + 1) % points.length;
           const nextPoint = points[nextIndex];
+          if (face.hiddenOutlineEdges?.includes(index)) return "";
           const sharedGroupEdge = face.vertices.length === points.length && visibleFaces.some(({ face: candidate }) => (
             candidate.id !== face.id
             && candidate.groupId === face.groupId

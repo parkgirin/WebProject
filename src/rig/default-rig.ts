@@ -1,5 +1,13 @@
 import { createNeutralBodyViewProfiles, type Rig } from "./types.ts";
 import { DEFAULT_AVATAR_PRESET_ID, getAvatarProportionPreset } from "../presets/avatar-presets.ts";
+import {
+  createDefaultFaceFrameFaces,
+  createDefaultFaceFrameJoint,
+  createDefaultFaceFrontJoints,
+  createDefaultFaceProfileJoints,
+  DEFAULT_HEAD_VERTICAL_OFFSET,
+  DEFAULT_HEAD_SPHERE_RADIUS,
+} from "./head-silhouette.ts";
 
 export function createDefaultRig(): Rig {
   // Build a new document from the straight neutral preset directly. Do not
@@ -41,14 +49,9 @@ export function createDefaultRig(): Rig {
         { id: "face-top-right", angle: -45, pointSides: [1] },
         { id: "face-bottom-right", angle: 45, pointSides: [1] },
       ], renderOrder: 30, guideVisible: true, bodyVisible: false },
-      { id: "face-frame", groupId: "head", parentJointId: "head", x: 0, y: 0, z: depth.chest + 61, localRotation: 0, isVirtual: true, radius: 60, axes: [
-        { id: "top-center", angle: -90, pointSides: [1] },
-        { id: "bottom-center", angle: 90, pointSides: [1] },
-        { id: "top-left", angle: -135, pointSides: [1] },
-        { id: "bottom-left", angle: 135, pointSides: [1] },
-        { id: "top-right", angle: -45, pointSides: [1] },
-        { id: "bottom-right", angle: 45, pointSides: [1] },
-      ], renderOrder: 31, guideVisible: false, bodyVisible: false },
+      createDefaultFaceFrameJoint(depth.chest),
+      ...createDefaultFaceProfileJoints(depth.chest),
+      ...createDefaultFaceFrontJoints(depth.chest),
       { id: "left-shoulder", groupId: "left-arm", parentJointId: "chest", x: -shoulderOffset, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, surfaceProfileId: "rounded-rect", surfaceScale: { x: 1, y: 1, z: 1 }, capsuleFlatAxes: ["x"], capsuleFlatLengths: { x: preset.shoulderFlatLength }, capsuleAxisExpansionRules: { x: { mode: "directional", fixedSide: -1 } }, capsuleFlatAlignment: "peer-outward", axes: [{ id: "upper-arm", angle: 90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 18, guideVisible: true, bodyVisible: true },
       { id: "right-shoulder", groupId: "right-arm", parentJointId: "chest", x: shoulderOffset, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, surfaceProfileId: "rounded-rect", surfaceScale: { x: 1, y: 1, z: 1 }, capsuleFlatAxes: ["x"], capsuleFlatLengths: { x: preset.shoulderFlatLength }, capsuleAxisExpansionRules: { x: { mode: "directional", fixedSide: -1 } }, capsuleFlatAlignment: "peer-outward", axes: [{ id: "upper-arm", angle: -90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 22, guideVisible: true, bodyVisible: true },
       { id: "left-elbow", groupId: "left-arm", parentJointId: "left-shoulder", parentAnchor: { type: "capsule-end", role: "outer" }, x: -preset.armSegmentLength, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, axes: [{ id: "lower-arm", angle: 90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 18, guideVisible: true, bodyVisible: true },
@@ -67,7 +70,7 @@ export function createDefaultRig(): Rig {
       { id: "hip-band", jointIds: ["left-hip", "right-hip"], centerJointId: "pelvis-pivot", virtualCapsule: true, axisExpansionRule: { mode: "centered" } },
       ...createLimbCapsuleGroups(),
     ],
-    artShapes: [{ id: "head-base", kind: "sphere", vertices: [{ id: "center", source: "joint-center", jointId: "head", offsetX: 0, offsetY: 0 }], radius: 60, groupId: "head", layerOrder: 31, compositeMode: "paint", compositeGroupId: "composite-head-base" }],
+    artShapes: [{ id: "head-base", kind: "sphere", vertices: [{ id: "center", source: "joint-center", jointId: "head", offsetX: 0, offsetY: DEFAULT_HEAD_VERTICAL_OFFSET }], radius: DEFAULT_HEAD_SPHERE_RADIUS, groupId: "head", layerOrder: 31, compositeMode: "paint", compositeGroupId: "composite-head-base" }],
     faces: [
       {
         id: "neck",
@@ -78,32 +81,7 @@ export function createDefaultRig(): Rig {
         vertices: [],
         orderOffset: -2,
       },
-      {
-        id: "face-left",
-        vertices: [
-          { jointId: "face-frame", axisId: "top-left", side: 1 },
-          { jointId: "face-frame", axisId: "top-center", side: 1 },
-          { jointId: "face-frame", axisId: "bottom-center", side: 1 },
-          { jointId: "face-frame", axisId: "bottom-left", side: 1 },
-        ],
-        rotationTarget: { type: "child", childJointId: "head" },
-        groupId: "head",
-        layerOrder: 32,
-        orderOffset: 0,
-      },
-      {
-        id: "face-right",
-        vertices: [
-          { jointId: "face-frame", axisId: "top-center", side: 1 },
-          { jointId: "face-frame", axisId: "top-right", side: 1 },
-          { jointId: "face-frame", axisId: "bottom-right", side: 1 },
-          { jointId: "face-frame", axisId: "bottom-center", side: 1 },
-        ],
-        rotationTarget: { type: "child", childJointId: "head" },
-        groupId: "head",
-        layerOrder: 32,
-        orderOffset: 0,
-      },
+      ...createDefaultFaceFrameFaces(),
       {
         id: "shoulder-band",
         proceduralSurface: "peer-capsule",

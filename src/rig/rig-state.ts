@@ -10,6 +10,7 @@ import {
   type Rig,
   type RigLimits,
 } from "./types.ts";
+import { DEFAULT_HEAD_SPHERE_RADIUS, normalizeDefaultHeadSilhouette } from "./head-silhouette.ts";
 
 function isValidAxisExpansionRule(rule: AxisExpansionRule | undefined): boolean {
   return Boolean(rule && (rule.mode === "centered" || rule.mode === "directional")
@@ -394,7 +395,8 @@ export function normalizeArtShapeSpheres(rig: Rig): void {
   const center = head.vertices[0];
   if (center.source !== "joint-center" || center.jointId !== "head") return;
   head.kind = "sphere";
-  head.radius = Math.max(head.radiusX ?? 0, head.radiusY ?? 0) || 60;
+  const legacyRadius = Math.max(head.radiusX ?? 0, head.radiusY ?? 0) || 60;
+  head.radius = legacyRadius === 60 ? DEFAULT_HEAD_SPHERE_RADIUS : legacyRadius;
   delete head.radiusX;
   delete head.radiusY;
 }
@@ -714,6 +716,10 @@ export function validateRig(
     if (face.layerOrder !== undefined && !Number.isFinite(face.layerOrder)) {
       errors.push(`Face layer order must be finite: ${face.id}`);
     }
+    if (face.hiddenOutlineEdges?.some((index) => !Number.isInteger(index)
+      || index < 0 || index >= face.vertices.length)) {
+      errors.push(`Invalid hidden face outline edge: ${face.id}`);
+    }
     if (face.groupId && !groupIds.has(face.groupId)) {
       errors.push(`Unknown face layer group: ${face.id}.${face.groupId}`);
     }
@@ -879,6 +885,8 @@ export class RigState {
     public readonly limits: Readonly<RigLimits> = DEFAULT_RIG_LIMITS,
   ) {
     normalizeRigZCoordinates(rig);
+    normalizeArtShapeSpheres(rig);
+    normalizeDefaultHeadSilhouette(rig);
     normalizeBodyViewProfiles(rig);
     normalizeNeckBaseSphere(rig);
     normalizeCameraFacingLimbFaces(rig);
@@ -887,7 +895,6 @@ export class RigState {
     normalizeAxisExpansionRules(rig);
     normalizeConnectionControlAxes(rig);
     normalizeSurfaceProfiles(rig);
-    normalizeArtShapeSpheres(rig);
     normalizeAvatarPresetBreastAttachments(rig);
     rig.perspectiveEnabled ??= true;
     rig.outputPivot ??= { mode: "auto", space: "output-canvas", x: 300, y: 700 };

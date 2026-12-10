@@ -40,7 +40,7 @@ export interface RigJointDefinition {
 
 export type RigFaceDefinition = Pick<Face,
   "id" | "vertices" | "proceduralSurface" | "proceduralConnection" | "torsoExpansion"
-  | "cameraFacingLimb" | "rotationTarget">;
+  | "cameraFacingLimb" | "rotationTarget" | "hiddenOutlineEdges">;
 
 export interface BodyDefinition {
   id: string;
@@ -262,6 +262,7 @@ export function createRigDefinition(rig: Rig, id: string, family: string, versio
       ...(face.proceduralConnection ? { proceduralConnection: structuredClone(face.proceduralConnection) } : {}),
       ...(face.torsoExpansion ? { torsoExpansion: structuredClone(face.torsoExpansion) } : {}),
       ...(face.cameraFacingLimb ? { cameraFacingLimb: structuredClone(face.cameraFacingLimb) } : {}),
+      ...(face.hiddenOutlineEdges?.length ? { hiddenOutlineEdges: [...face.hiddenOutlineEdges] } : {}),
       rotationTarget: structuredClone(face.rotationTarget),
     })),
   };
