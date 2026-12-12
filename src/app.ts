@@ -87,6 +87,7 @@ export function createApp(container: HTMLDivElement): void {
     outlinesVisible: true,
     masksEnabled: true,
     surfaceDebugColorsEnabled: false,
+    legacySphericalHeadEnabled: false,
     extendHiddenJointFaces: false,
     selectedFaceId: "torso",
     selectedShapeId: null,
@@ -205,6 +206,7 @@ export function createApp(container: HTMLDivElement): void {
                 <label class="toolbar-toggle"><input type="checkbox" data-show-outlines checked />외곽선</label>
                 <label class="toolbar-toggle" title="끄면 원본 구·튜브·면 기하를 확인할 수 있고, 다시 켜면 현재 자세의 모든 마스크를 한 번에 계산합니다."><input type="checkbox" data-masks-enabled checked />모든 마스크 적용</label>
                 <label class="toolbar-toggle" title="등록된 구·튜브·면을 작업용 색상으로 구분합니다. 내보내기에는 적용되지 않습니다."><input type="checkbox" data-surface-debug-colors />표면 종류 색상</label>
+                <label class="toolbar-toggle" title="현재 두상 데이터를 변경하지 않고 이전의 머리 관절 중심 반지름 60 구로 화면과 출력을 렌더링합니다."><input type="checkbox" data-legacy-spherical-head />구형 두상</label>
                 <label class="toolbar-toggle"><input type="checkbox" data-extend-hidden-joint-faces />숨김 관절 면 연장</label>
               </div>
             </div>
@@ -415,6 +417,7 @@ export function createApp(container: HTMLDivElement): void {
   const outlineToggle = requireElement<HTMLInputElement>(container, "[data-show-outlines]");
   const maskToggle = requireElement<HTMLInputElement>(container, "[data-masks-enabled]");
   const surfaceDebugColorToggle = requireElement<HTMLInputElement>(container, "[data-surface-debug-colors]");
+  const legacySphericalHeadToggle = requireElement<HTMLInputElement>(container, "[data-legacy-spherical-head]");
   const extendHiddenJointFacesToggle = requireElement<HTMLInputElement>(container, "[data-extend-hidden-joint-faces]");
   const previewDialog = requireElement<HTMLDialogElement>(container, "[data-export-preview-dialog]");
   const previewImage = requireElement<HTMLImageElement>(container, "[data-export-preview-image]");
@@ -1771,6 +1774,7 @@ export function createApp(container: HTMLDivElement): void {
   bindCheckbox(outlineToggle, (outlinesVisible) => setViewState({ outlinesVisible }));
   bindCheckbox(maskToggle, (masksEnabled) => setViewState({ masksEnabled }));
   bindCheckbox(surfaceDebugColorToggle, (surfaceDebugColorsEnabled) => setViewState({ surfaceDebugColorsEnabled }));
+  bindCheckbox(legacySphericalHeadToggle, (legacySphericalHeadEnabled) => setViewState({ legacySphericalHeadEnabled }));
   bindCheckbox(extendHiddenJointFacesToggle, (extendHiddenJointFaces) => setViewState({ extendHiddenJointFaces }));
   bindDialog(openControlsButton, closeControlsButton, controlsDialog);
   bindDialog(openPresetButton, closePresetButton, presetDialog, () => {

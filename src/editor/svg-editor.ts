@@ -2,6 +2,7 @@ import type { ArtCompositeMode, ArtShape, ArtShapeVertex, Face, Rig } from "../r
 import { getArtShapeVertexPoint, getAxisPoint, getAxisWorldAngle, getCameraBasis, getCameraFacingFaceSurface, getCameraZ, getFacePoints, getJointParentWorldTransform, getJointViewRadius, getJointWorldTransform, getPeerGroupPivot, getProjectedTubeGeometry, getProjectionScale, projectPoint, projectSphereCircle, type Point, type Point3, type ProjectedCircle, type ProjectedTubeGeometry } from "../rig/geometry.ts";
 import { boundsOf, boundsOverlap, polygonDepthAt, renderPrimitiveOf, sphereDepthAt, surfaceDepthRange, tubeCapDepthAt, tubeCoordinatesAt, tubeDepthAt, vectorGraphicElementOf, type CapsuleSurfaceSet, type PolygonRenderSurface, type RenderSurface, type SphereRenderSurface, type TubeRenderSurface } from "../rig/surface-geometry.ts";
 import type { EditorSelection, EditorViewState } from "./types.ts";
+import { createLegacySphericalHeadRenderRig } from "../rig/head-silhouette.ts";
 
 export function renderSvgEditor(
   host: SVGSVGElement,
@@ -9,6 +10,7 @@ export function renderSvgEditor(
   selection: EditorSelection,
   viewState: EditorViewState,
 ): void {
+  if (viewState.legacySphericalHeadEnabled) rig = createLegacySphericalHeadRenderRig(rig);
   const masksEnabled = viewState.masksEnabled
     ?? viewState.occlusionMasksEnabled
     ?? (viewState.hideSameJointEdges !== undefined ? true : false);
@@ -1797,7 +1799,26 @@ export function renderSvgEditor(
   }
   const sphereSurfaceOcclusionMaskIds = new Map<string, string>();
   const sphereSurfaceOcclusionMaskDefs: string[] = [];
+  const spheresOverlapInSpace = (first: SphereRenderSurface, second: SphereRenderSurface) => {
+    // Reconstruct camera-plane distance from the projected radii. This keeps
+    // merely overlapping screen circles out of the expensive sampled mask;
+    // only spheres whose volumes actually intersect use the union rule.
+    const firstScale = first.radius > 1e-9 ? first.projectedRadius / first.radius : 1;
+    const secondScale = second.radius > 1e-9 ? second.projectedRadius / second.radius : 1;
+    const scale = Math.max(1e-9, (firstScale + secondScale) / 2);
+    const x = (first.center.x - second.center.x) / scale;
+    const y = (first.center.y - second.center.y) / scale;
+    const z = first.centerDepth - second.centerDepth;
+    const combinedRadius = first.radius + second.radius;
+    return x * x + y * y + z * z < combinedRadius * combinedRadius - 1e-5;
+  };
   for (const sphere of (masksEnabled ? sphereSurfaces : [])) {
+    // Overlapping spheres form one curved surface. Resolve their visible
+    // portions per pixel-depth just like tubes and polygons so neither full
+    // projected circle survives as an interior construction outline.
+    const sphereCandidates = sphereSurfaces.filter((candidate) =>
+      candidate.id !== sphere.id && canOcclude(sphere, candidate)
+      && spheresOverlapInSpace(sphere, candidate));
     const tubeCandidates = limbSurfaces.filter((surface) =>
       !isContinuousCapsuleEndpoint(surface, sphere)
       // An authored sphere attached at a tube endpoint has one shared
@@ -1829,15 +1850,16 @@ export function renderSvgEditor(
         }),
       });
     }
-    for (const candidate of [...tubeCandidates, ...polygonCandidates]) {
+    for (const candidate of [...sphereCandidates, ...tubeCandidates, ...polygonCandidates]) {
       const slices: Array<{ left: Point; right: Point } | null> = [];
       const isSurfaceInFront = (point: Point) => {
-        const candidateDepth = candidate.kind === "tube" ? tubeDepthAt(candidate, point) : polygonDepthAt(candidate, point);
+        const candidateDepth = candidate.kind === "sphere" ? sphereDepthAt(candidate, point)
+          : candidate.kind === "tube" ? tubeDepthAt(candidate, point) : polygonDepthAt(candidate, point);
         if (candidateDepth === null) return false;
         const depth = sphereDepthAt(sphere, point);
         return depth !== null && candidateDepth > depth + 1e-5;
       };
-      const steps = 24;
+      const steps = candidate.kind === "sphere" ? 16 : 24;
       // Preserve the normal sampling density, but only visit the part of the
       // projected sphere that can intersect this candidate.  A torso sheet
       // often covers only a small arc of a joint or capsule sphere.

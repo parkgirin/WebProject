@@ -1,6 +1,8 @@
-import type { Face, Joint, Rig } from "./types.ts";
+import type { ArtShape, Face, Joint, Rig } from "./types.ts";
 
 export const DEFAULT_HEAD_SPHERE_RADIUS = 52;
+export const DEFAULT_UPPER_HEAD_SPHERE_DEPTH = 14;
+export const LEGACY_HEAD_SPHERE_RADIUS = 60;
 export const DEFAULT_HEAD_VERTICAL_OFFSET = -8;
 export const DEFAULT_FACE_FRAME_RADIUS = 52;
 export const DEFAULT_FACE_FRAME_FORWARD_OFFSET = 58;
@@ -13,6 +15,26 @@ export const DEFAULT_FACE_FRONT_CHIN_RADIUS = 14;
 export const DEFAULT_FACE_JAW_RADIUS = 11;
 export const DEFAULT_FACE_CHIN_CENTER = { x: 0, y: 54, z: 40 } as const;
 export const DEFAULT_FACE_JAW_DEPTH = 7.5;
+
+export function createDefaultUpperHeadSphere(): ArtShape {
+  return {
+    id: "head-upper",
+    kind: "sphere",
+    vertices: [{
+      id: "center",
+      source: "joint-center",
+      jointId: "head",
+      offsetX: 0,
+      offsetY: DEFAULT_HEAD_VERTICAL_OFFSET,
+    }],
+    radius: DEFAULT_HEAD_SPHERE_RADIUS,
+    depthOffset: DEFAULT_UPPER_HEAD_SPHERE_DEPTH,
+    groupId: "head",
+    layerOrder: 35,
+    compositeMode: "paint",
+    compositeGroupId: "composite-head-upper",
+  };
+}
 
 export const DEFAULT_FACE_PROFILE_POINTS = [
   // Start at the crown of the skull. Its tube to the forehead sphere uses
@@ -37,7 +59,6 @@ export const DEFAULT_FACE_FRONT_POINTS = [
   { id: "right-attach", x: 48, y: 20, z: 0 },
 ] as const;
 
-const LEGACY_HEAD_SPHERE_RADIUS = 60;
 const LEGACY_FACE_FRAME_FORWARD_OFFSET = 61;
 const LEGACY_FACE_FRONT_ATTACH_Z = 54;
 const LEGACY_FACE_FRONT_JAW_Z = 40;
@@ -171,20 +192,37 @@ function createFrameFace(
 }
 
 export function createDefaultFaceFrameFaces(): Face[] {
-  const noseJawFace: Face = {
-    id: "face-nose-jaw",
-    vertices: [
-      { jointId: "face-profile-nose-tip", axisId: "point", side: 1 },
-      { jointId: "face-front-left-jaw", axisId: "point", side: 1 },
-      { jointId: "face-front-chin", axisId: "point", side: 1 },
-      { jointId: "face-front-right-jaw", axisId: "point", side: 1 },
-    ],
-    hiddenOutlineEdges: [0, 1, 2, 3],
-    rotationTarget: { type: "child", childJointId: "head" },
-    groupId: "head",
-    layerOrder: 33,
-    orderOffset: 0,
-  };
+  // Keep the nose-to-chin diagonal fixed in model space. The former four-point
+  // polygon was non-planar, so its effective diagonal could change as the
+  // camera rotated and make the lower-face silhouette appear to twist.
+  const noseJawFaces: Face[] = [
+    {
+      id: "face-nose-jaw-left",
+      vertices: [
+        { jointId: "face-profile-nose-tip", axisId: "point", side: 1 },
+        { jointId: "face-front-left-jaw", axisId: "point", side: 1 },
+        { jointId: "face-front-chin", axisId: "point", side: 1 },
+      ],
+      hiddenOutlineEdges: [0, 1, 2],
+      rotationTarget: { type: "child", childJointId: "head" },
+      groupId: "head",
+      layerOrder: 33,
+      orderOffset: 0,
+    },
+    {
+      id: "face-nose-jaw-right",
+      vertices: [
+        { jointId: "face-profile-nose-tip", axisId: "point", side: 1 },
+        { jointId: "face-front-chin", axisId: "point", side: 1 },
+        { jointId: "face-front-right-jaw", axisId: "point", side: 1 },
+      ],
+      hiddenOutlineEdges: [0, 1, 2],
+      rotationTarget: { type: "child", childJointId: "head" },
+      groupId: "head",
+      layerOrder: 33,
+      orderOffset: 0,
+    },
+  ];
   const noseHingeEdges: Face[] = ["left", "right"].map((side) => ({
     id: `face-nose-jaw-edge-nose-${side}-hinge`,
     cameraFacingLimb: {
@@ -200,9 +238,61 @@ export function createDefaultFaceFrameFaces(): Face[] {
   return [
     ...createFrameFace("face-profile", "face-profile", DEFAULT_FACE_PROFILE_POINTS),
     ...createFrameFace("face-front", "face-front", DEFAULT_FACE_FRONT_POINTS),
-    noseJawFace,
+    ...noseJawFaces,
     ...noseHingeEdges,
   ];
+}
+
+/**
+ * Build a render-only view of the original spherical head. The authored rig is
+ * never changed: face-frame descendants and surfaces are removed from a clone,
+ * while the skull sphere returns to the former radius and joint-centred offset.
+ */
+export function createLegacySphericalHeadRenderRig(rig: Rig): Rig {
+  const frame = rig.joints.find((joint) => joint.id === "face-frame");
+  const headShape = (rig.artShapes ?? []).find((shape) => shape.id === "head-base");
+  if (!frame || headShape?.kind !== "sphere") return rig;
+
+  const rendered = structuredClone(rig);
+  const removedJointIds = new Set<string>([frame.id]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const joint of rendered.joints) {
+      if (joint.parentJointId && removedJointIds.has(joint.parentJointId)
+        && !removedJointIds.has(joint.id)) {
+        removedJointIds.add(joint.id);
+        changed = true;
+      }
+    }
+  }
+
+  rendered.joints = rendered.joints.filter((joint) => !removedJointIds.has(joint.id));
+  rendered.faces = rendered.faces.filter((face) => {
+    if (face.vertices.some((vertex) => removedJointIds.has(vertex.jointId))) return false;
+    if (face.cameraFacingLimb && (removedJointIds.has(face.cameraFacingLimb.startJointId)
+      || removedJointIds.has(face.cameraFacingLimb.endJointId))) return false;
+    return face.rotationTarget.type !== "child"
+      || !removedJointIds.has(face.rotationTarget.childJointId);
+  });
+  rendered.artShapes = (rendered.artShapes ?? []).filter((shape) => shape.id !== "head-upper"
+    && (shape.id === "head-base" || !shape.vertices.some((vertex) => {
+      const jointId = vertex.source === "axis-point" ? vertex.jointId
+        : vertex.source === "joint-center" ? vertex.jointId
+          : vertex.source === "root" ? vertex.rootJointId : null;
+      return jointId !== null && removedJointIds.has(jointId);
+    })));
+
+  const renderedHead = rendered.artShapes.find((shape) => shape.id === "head-base")!;
+  renderedHead.radius = LEGACY_HEAD_SPHERE_RADIUS;
+  delete renderedHead.radiusX;
+  delete renderedHead.radiusY;
+  const center = renderedHead.vertices[0];
+  if (center?.source === "joint-center") {
+    center.offsetX = 0;
+    center.offsetY = 0;
+  }
+  return rendered;
 }
 
 /** Upgrade only the untouched stock human head; authored head proportions remain unchanged. */
@@ -242,6 +332,10 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
   if (center?.source === "joint-center" && center.jointId === head.id
     && (center.offsetY ?? 0) === 0 && usesStockSphere) {
     center.offsetY = DEFAULT_HEAD_VERTICAL_OFFSET;
+  }
+  rig.artShapes ??= [];
+  if (!rig.artShapes.some((shape) => shape.id === "head-upper")) {
+    rig.artShapes.push(createDefaultUpperHeadSphere());
   }
 
   const splitFrontChinIds = new Set(["face-front-left-chin", "face-front-right-chin"]);
@@ -403,7 +497,9 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
 
   // The first frame prototype was a flat front plane. Replace it with one
   // sagittal profile so the side silhouette can be authored before width.
-  rig.faces = rig.faces.filter((face) => face.id !== "face-left" && face.id !== "face-right");
+  rig.faces = rig.faces.filter((face) => face.id !== "face-left" && face.id !== "face-right"
+    && face.id !== "face-nose-jaw"
+    && face.id !== "face-forehead-skull-left" && face.id !== "face-forehead-skull-right");
   const existingFaceIds = new Set(rig.faces.map((face) => face.id));
   for (const face of createDefaultFaceFrameFaces()) {
     if (!existingFaceIds.has(face.id)) rig.faces.push(face);

@@ -6,6 +6,7 @@ import { renderSvgEditor } from "../src/editor/svg-editor.ts";
 import type { EditorViewState } from "../src/editor/types.ts";
 import { createDefaultRig } from "../src/rig/default-rig.ts";
 import {
+  createLegacySphericalHeadRenderRig,
   DEFAULT_FACE_FRAME_FORWARD_OFFSET,
   DEFAULT_FACE_FRAME_RADIUS,
   DEFAULT_FACE_CHIN_CENTER,
@@ -21,6 +22,8 @@ import {
   DEFAULT_FACE_PROFILE_POINTS,
   DEFAULT_HEAD_VERTICAL_OFFSET,
   DEFAULT_HEAD_SPHERE_RADIUS,
+  DEFAULT_UPPER_HEAD_SPHERE_DEPTH,
+  LEGACY_HEAD_SPHERE_RADIUS,
 } from "../src/rig/head-silhouette.ts";
 import { getArtShapeVertexPoint, getAxisPoint, getCameraFacingFaceSurface, getJointWorldTransform, projectPoint } from "../src/rig/geometry.ts";
 import { interpolatePoseRig } from "../src/rig/pose-interpolation.ts";
@@ -63,6 +66,11 @@ test("sphere shapes use one projected centre, and the default head follows its h
   const beforeJoint = getJointWorldTransform(state.rig, "head");
   state.moveJoint("head", beforeJoint.x + 24, beforeJoint.y + 12);
   assert.deepEqual(getArtShapeVertexPoint(state.rig, head.vertices[0]), { x: before.x + 24, y: before.y + 12 });
+  const upperHead = state.getArtShape("head-upper");
+  assert.equal(upperHead.kind, "sphere");
+  assert.equal(upperHead.radius, DEFAULT_HEAD_SPHERE_RADIUS);
+  assert.equal(upperHead.depthOffset, DEFAULT_UPPER_HEAD_SPHERE_DEPTH);
+  assert.equal(upperHead.layerOrder, 35);
 
   const sphereId = state.addSphere(160, 220, 30);
   const sphere = state.getArtShape(sphereId);
@@ -248,7 +256,7 @@ test("the front face frame extends the sphere into a symmetric jaw silhouette", 
 
   const host = { innerHTML: "" } as SVGSVGElement;
   const viewState: EditorViewState = {
-    outlinesVisible: true, masksEnabled: false, selectedFaceId: null, selectedTarget: "joint",
+    outlinesVisible: true, masksEnabled: true, selectedFaceId: null, selectedTarget: "joint",
     inspectorTab: "selection", editBodyProportions: false, activeTool: "select",
     paintColor: "#dca27b", paintPaletteId: null,
   };
@@ -265,12 +273,50 @@ test("the front face frame extends the sphere into a symmetric jaw silhouette", 
       `data-render-surface="joint:${id}" data-render-primitive="point"`,
     ));
   }
-  assert.match(host.innerHTML, /data-render-surface="face:face-nose-jaw" data-render-primitive="face"/);
+  assert.equal(rig.faces.some((candidate) => candidate.id.startsWith("face-forehead-skull-")), false);
+  assert.match(host.innerHTML, /data-sphere-surface-occlusion-id="shape:head-base"/);
+  assert.match(host.innerHTML, /data-sphere-tube-occluder="joint:face-profile-forehead"/);
+  assert.match(host.innerHTML, /data-render-surface="shape:head-upper" data-render-primitive="point"/);
+  for (const side of ["left", "right"]) {
+    const lowerFace = rig.faces.find((candidate) => candidate.id === `face-nose-jaw-${side}`)!;
+    assert.equal(lowerFace.vertices.length, 3);
+    assert.deepEqual(lowerFace.hiddenOutlineEdges, [0, 1, 2]);
+    assert.match(host.innerHTML, new RegExp(
+      `data-render-surface="face:face-nose-jaw-${side}" data-render-primitive="face"`,
+    ));
+  }
+  assert.equal(rig.faces.some((candidate) => candidate.id === "face-nose-jaw"), false);
   for (const side of ["left", "right"]) {
     assert.match(host.innerHTML, new RegExp(
       `data-render-surface="face:face-nose-jaw-edge-nose-${side}-hinge" data-render-primitive="line"`,
     ));
   }
+});
+
+test("legacy non-planar nose-jaw fills migrate to fixed lower-face triangles", () => {
+  const rig = createDefaultRig();
+  rig.faces = rig.faces.filter((face) => !face.id.startsWith("face-nose-jaw-left")
+    && !face.id.startsWith("face-nose-jaw-right"));
+  rig.faces.push({
+    id: "face-nose-jaw",
+    vertices: [
+      { jointId: "face-profile-nose-tip", axisId: "point", side: 1 },
+      { jointId: "face-front-left-jaw", axisId: "point", side: 1 },
+      { jointId: "face-front-chin", axisId: "point", side: 1 },
+      { jointId: "face-front-right-jaw", axisId: "point", side: 1 },
+    ],
+    hiddenOutlineEdges: [0, 1, 2, 3],
+    rotationTarget: { type: "child", childJointId: "head" },
+    groupId: "head",
+    layerOrder: 33,
+    orderOffset: 0,
+  });
+
+  const state = new RigState(rig);
+
+  assert.equal(state.rig.faces.some((face) => face.id === "face-nose-jaw"), false);
+  assert.equal(state.rig.faces.find((face) => face.id === "face-nose-jaw-left")?.vertices.length, 3);
+  assert.equal(state.rig.faces.find((face) => face.id === "face-nose-jaw-right")?.vertices.length, 3);
 });
 
 test("legacy stock heads gain the reduced sphere and forward silhouette frame", () => {
@@ -404,6 +450,43 @@ test("sphere art shapes render as camera-facing circles", () => {
   renderSvgEditor(host, state.rig, { jointId: "head", axisId: null, jointIds: ["head"] }, viewState);
   assert.match(host.innerHTML, /<circle[^>]+data-shape-id="head-base"[^>]+data-art-sphere/);
   assert.doesNotMatch(host.innerHTML, /<ellipse[^>]+data-shape-id="head-base"/);
+});
+
+test("the legacy spherical head option replaces only the rendered head frame", () => {
+  const rig = createDefaultRig();
+  const originalHead = rig.artShapes!.find((shape) => shape.id === "head-base")!;
+  const rendered = createLegacySphericalHeadRenderRig(rig);
+  const renderedHead = rendered.artShapes!.find((shape) => shape.id === "head-base")!;
+
+  assert.notEqual(rendered, rig);
+  assert.equal(originalHead.radius, DEFAULT_HEAD_SPHERE_RADIUS);
+  assert.equal(originalHead.vertices[0].source, "joint-center");
+  if (originalHead.vertices[0].source === "joint-center") {
+    assert.equal(originalHead.vertices[0].offsetY, DEFAULT_HEAD_VERTICAL_OFFSET);
+  }
+  assert.equal(renderedHead.radius, LEGACY_HEAD_SPHERE_RADIUS);
+  assert.equal(renderedHead.vertices[0].source, "joint-center");
+  if (renderedHead.vertices[0].source === "joint-center") {
+    assert.equal(renderedHead.vertices[0].offsetX, 0);
+    assert.equal(renderedHead.vertices[0].offsetY, 0);
+  }
+  assert.equal(rendered.joints.some((joint) => joint.id === "face-frame"
+    || joint.parentJointId === "face-frame"), false);
+  assert.equal(rendered.faces.some((face) => face.id.startsWith("face-profile")
+    || face.id.startsWith("face-front") || face.id.startsWith("face-nose-jaw")), false);
+  assert.ok(rig.joints.some((joint) => joint.id === "face-frame"));
+  assert.ok(rig.faces.some((face) => face.id === "face-front"));
+
+  const host = { innerHTML: "" } as SVGSVGElement;
+  const viewState: EditorViewState = {
+    outlinesVisible: true, masksEnabled: false, legacySphericalHeadEnabled: true,
+    selectedFaceId: null, selectedTarget: "joint", inspectorTab: "selection",
+    editBodyProportions: false, activeTool: "select", paintColor: "#dca27b", paintPaletteId: null,
+  };
+  renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
+  assert.match(host.innerHTML, /data-render-surface="shape:head-base"/);
+  assert.doesNotMatch(host.innerHTML, /data-render-surface="shape:head-upper"/);
+  assert.doesNotMatch(host.innerHTML, /data-render-surface="(?:joint|face):face-/);
 });
 
 test("free shapes use the same point, line, and face surface classification", () => {

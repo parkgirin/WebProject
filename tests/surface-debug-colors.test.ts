@@ -14,6 +14,10 @@ test("surface debug colors distinguish registered primitives in the editor", () 
   assert.doesNotMatch(styles, /show-surface-debug-colors[^}]*body-composite-fill[^}]*display:\s*none/);
 });
 
+test("the legacy spherical head render option is available in the toolbar", () => {
+  assert.match(app, /data-legacy-spherical-head[^>]*\/>구형 두상<\/label>/);
+});
+
 test("drawing export removes the editor-only surface debug color class", () => {
   assert.match(exporter, /exportedBody\.classList\.remove\("show-surface-debug-colors"\)/);
 });

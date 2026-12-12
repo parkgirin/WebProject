@@ -12,6 +12,8 @@ export interface EditorViewState {
   masksEnabled?: boolean;
   /** Color registered sphere, tube, and face surfaces in the editor only. */
   surfaceDebugColorsEnabled?: boolean;
+  /** Render the former joint-centred radius-60 sphere instead of the authored face frame. */
+  legacySphericalHeadEnabled?: boolean;
   /** @deprecated Interim field kept for view-state compatibility. */
   occlusionMasksEnabled?: boolean;
   /** @deprecated Legacy outline field; its presence keeps masks enabled for old callers. */

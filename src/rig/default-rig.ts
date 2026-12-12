@@ -5,6 +5,7 @@ import {
   createDefaultFaceFrameJoint,
   createDefaultFaceFrontJoints,
   createDefaultFaceProfileJoints,
+  createDefaultUpperHeadSphere,
   DEFAULT_HEAD_VERTICAL_OFFSET,
   DEFAULT_HEAD_SPHERE_RADIUS,
 } from "./head-silhouette.ts";
@@ -70,7 +71,10 @@ export function createDefaultRig(): Rig {
       { id: "hip-band", jointIds: ["left-hip", "right-hip"], centerJointId: "pelvis-pivot", virtualCapsule: true, axisExpansionRule: { mode: "centered" } },
       ...createLimbCapsuleGroups(),
     ],
-    artShapes: [{ id: "head-base", kind: "sphere", vertices: [{ id: "center", source: "joint-center", jointId: "head", offsetX: 0, offsetY: DEFAULT_HEAD_VERTICAL_OFFSET }], radius: DEFAULT_HEAD_SPHERE_RADIUS, groupId: "head", layerOrder: 31, compositeMode: "paint", compositeGroupId: "composite-head-base" }],
+    artShapes: [
+      { id: "head-base", kind: "sphere", vertices: [{ id: "center", source: "joint-center", jointId: "head", offsetX: 0, offsetY: DEFAULT_HEAD_VERTICAL_OFFSET }], radius: DEFAULT_HEAD_SPHERE_RADIUS, groupId: "head", layerOrder: 31, compositeMode: "paint", compositeGroupId: "composite-head-base" },
+      createDefaultUpperHeadSphere(),
+    ],
     faces: [
       {
         id: "neck",
