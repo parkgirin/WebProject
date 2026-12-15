@@ -1,5 +1,13 @@
 import type { RigState } from "../rig/rig-state.ts";
 import { getAxisWorldAngle, getJointWorldTransform } from "../rig/geometry.ts";
+import {
+  DEFAULT_FACE_FRONT_POINTS,
+  DEFAULT_FACE_PROFILE_POINTS,
+  DEFAULT_FACE_SKULL_JAW_ATTACH_DEPTH,
+  DEFAULT_FACE_SKULL_JAW_ATTACH_HEIGHT,
+  DEFAULT_FACE_SKULL_JAW_ATTACH_WIDTH,
+  DEFAULT_HEAD_SPHERE_RADIUS,
+} from "../rig/head-silhouette.ts";
 import type { EditorSelection, EditorViewState } from "./types.ts";
 import { COMPACT_WORKSPACE_MEDIA } from "./responsive-layout.ts";
 
@@ -390,8 +398,60 @@ export function renderInspector(
       <div class="empty-state"><strong>관절을 선택하세요</strong>
       <p>Shift+클릭이나 빈 공간 드래그로 여러 관절을 선택할 수 있습니다. 축선을 회전하면 연결된 하위 트리가 함께 움직입니다.</p></div>`;
 
+  const head = state.rig.joints.find((candidate) => candidate.id === "head");
+  const leftJaw = state.rig.joints.find((candidate) => candidate.id === "face-front-left-jaw");
+  const rightJaw = state.rig.joints.find((candidate) => candidate.id === "face-front-right-jaw");
+  const chin = state.rig.joints.find((candidate) => candidate.id === "face-front-chin");
+  const leftSkullAttach = state.rig.joints.find((candidate) => candidate.id === "face-front-left-skull-attach");
+  const rightSkullAttach = state.rig.joints.find((candidate) => candidate.id === "face-front-right-skull-attach");
+  const nasalRoot = state.rig.joints.find((candidate) => candidate.id === "face-profile-nasal-root");
+  const noseTip = state.rig.joints.find((candidate) => candidate.id === "face-profile-nose-tip");
+  const headSphere = (state.rig.artShapes ?? []).find((shape) => shape.id === "head-base" && shape.kind === "sphere");
+  const headCenterOffsetY = headSphere?.vertices[0]?.source === "joint-center"
+    ? headSphere.vertices[0].offsetY : 0;
+  const headSphereRadius = headSphere?.radius ?? 52;
+  const nasalRootDepth = head && nasalRoot ? nasalRoot.z - head.z : 0;
+  const nasalRootCenterRadius = Math.max(0, headSphereRadius - (nasalRoot?.radius ?? 0));
+  const nasalRootReach = Math.sqrt(Math.max(0,
+    nasalRootCenterRadius * nasalRootCenterRadius - nasalRootDepth * nasalRootDepth));
+  const faceFrameY = state.rig.joints.find((candidate) => candidate.id === "face-frame")?.y ?? 0;
+  const skullAttachDepth = head && leftSkullAttach ? leftSkullAttach.z - head.z : 0;
+  const skullAttachRelativeY = leftSkullAttach ? faceFrameY + leftSkullAttach.y - (headCenterOffsetY ?? 0) : 0;
+  const skullAttachCenterRadius = Math.max(0, headSphereRadius - (leftSkullAttach?.radius ?? 0));
+  const skullAttachWidthLimit = Math.max(0, Math.floor(Math.sqrt(Math.max(0,
+    skullAttachCenterRadius * skullAttachCenterRadius - skullAttachRelativeY * skullAttachRelativeY - skullAttachDepth * skullAttachDepth))));
+  const skullAttachHeightReach = leftSkullAttach ? Math.sqrt(Math.max(0,
+    skullAttachCenterRadius * skullAttachCenterRadius - leftSkullAttach.x * leftSkullAttach.x - skullAttachDepth * skullAttachDepth)) : 0;
+  const skullAttachDepthLimit = leftSkullAttach ? Math.floor(Math.sqrt(Math.max(0,
+    skullAttachCenterRadius * skullAttachCenterRadius - leftSkullAttach.x * leftSkullAttach.x - skullAttachRelativeY * skullAttachRelativeY))) : 0;
+  const headScale = headSphereRadius / DEFAULT_HEAD_SPHERE_RADIUS;
+  const defaultJaw = DEFAULT_FACE_FRONT_POINTS.find((point) => point.id === "left-jaw")!;
+  const defaultChin = DEFAULT_FACE_FRONT_POINTS.find((point) => point.id === "chin")!;
+  const defaultNasalRoot = DEFAULT_FACE_PROFILE_POINTS.find((point) => point.id === "nasal-root")!;
+  const defaultNoseTip = DEFAULT_FACE_PROFILE_POINTS.find((point) => point.id === "nose-tip")!;
+  const skullLocalY = (value: number) => headCenterOffsetY - faceFrameY + value * headScale;
+  const headEditorMarkup = head && leftJaw && rightJaw && chin && nasalRoot && noseTip && leftSkullAttach && rightSkullAttach ? `
+    <section class="property-group head-workspace-properties" data-head-workspace>
+      <div class="section-heading"><h2>두상 프레임</h2><span>하관 · 코</span></div>
+      <p class="hint">머리 기준 좌표로 하관과 코 프레임을 조절합니다. 좌우 턱선은 항상 대칭으로 이동합니다. 두개골 접속 값은 구 안쪽의 접촉 방향만 정하며, 접속 구와 튜브는 두개골·턱 구에 항상 접하도록 자동 배치됩니다.</p>
+      <button type="button" data-reset-face-frame>두개골 맞춤 초기화</button>
+      <h3>하관</h3>
+      ${renderCenteredHeadRange("턱 폭", "head-jaw-width", 12, 42, (Math.abs(leftJaw.x) + Math.abs(rightJaw.x)) / 2, Math.abs(defaultJaw.x) * headScale)}
+      ${renderCenteredHeadRange("턱선 높이", "head-jaw-height", 25, 68, (leftJaw.y + rightJaw.y) / 2, skullLocalY(defaultJaw.y))}
+      ${renderCenteredHeadRange("턱끝 전방", "head-chin-depth", 10, 65, chin.z - head.z, defaultChin.z * headScale)}
+      <h3>두개골 접속</h3>
+      ${renderCenteredHeadRange("접촉 방향 폭", "head-skull-attach-width", 0, skullAttachWidthLimit, (Math.abs(leftSkullAttach.x) + Math.abs(rightSkullAttach.x)) / 2, DEFAULT_FACE_SKULL_JAW_ATTACH_WIDTH * headScale)}
+      ${renderCenteredHeadRange("접촉 방향 높이", "head-skull-attach-height", -skullAttachHeightReach - faceFrameY + (headCenterOffsetY ?? 0), skullAttachHeightReach - faceFrameY + (headCenterOffsetY ?? 0), (leftSkullAttach.y + rightSkullAttach.y) / 2, skullLocalY(DEFAULT_FACE_SKULL_JAW_ATTACH_HEIGHT))}
+      ${renderCenteredHeadRange("접촉 방향 전방", "head-skull-attach-depth", -skullAttachDepthLimit, skullAttachDepthLimit, skullAttachDepth, DEFAULT_FACE_SKULL_JAW_ATTACH_DEPTH * headScale)}
+      <h3>코</h3>
+      ${renderCenteredHeadRange("비근 높이", "head-nasal-root-height", -nasalRootReach - faceFrameY + (headCenterOffsetY ?? 0), nasalRootReach - faceFrameY + (headCenterOffsetY ?? 0), nasalRoot.y, skullLocalY(defaultNasalRoot.y))}
+      ${renderCenteredHeadRange("코끝 높이", "head-nose-height", -5, 35, noseTip.y, skullLocalY(defaultNoseTip.y))}
+      ${renderCenteredHeadRange("코끝 전방", "head-nose-depth", 35, 80, noseTip.z - head.z, defaultNoseTip.z * headScale)}
+    </section>` : "";
+
   const selectionPanel = `
     ${targetSummary}
+    ${headEditorMarkup}
     ${shapeMarkup}
     ${derivedCapsuleMarkup}
     ${peerCapsuleMarkup}
@@ -834,6 +894,51 @@ export function renderInspector(
   bindLiveRange(element, state, "#joint-radius", "#joint-radius-number", (value) => {
     if (joint) state.setJointRadius(joint.id, value);
   }, false);
+  bindCenteredHeadRange(element, state, "#head-jaw-width", "#head-jaw-width-number", (value) => {
+    state.setFaceFrameJointPositions({
+      "face-front-left-jaw": { x: -value },
+      "face-front-right-jaw": { x: value },
+    });
+  });
+  bindCenteredHeadRange(element, state, "#head-jaw-height", "#head-jaw-height-number", (value) => {
+    state.setFaceFrameJointPositions({
+      "face-front-left-jaw": { y: value },
+      "face-front-right-jaw": { y: value },
+    });
+  });
+  bindCenteredHeadRange(element, state, "#head-chin-depth", "#head-chin-depth-number", (value) => {
+    state.setFaceFrameJointPositions({ "face-front-chin": { headZ: value } });
+  });
+  bindCenteredHeadRange(element, state, "#head-skull-attach-width", "#head-skull-attach-width-number", (value) => {
+    state.setFaceFrameJointPositions({
+      "face-front-left-skull-attach": { x: -value },
+      "face-front-right-skull-attach": { x: value },
+    });
+  });
+  bindCenteredHeadRange(element, state, "#head-skull-attach-height", "#head-skull-attach-height-number", (value) => {
+    state.setFaceFrameJointPositions({
+      "face-front-left-skull-attach": { y: value },
+      "face-front-right-skull-attach": { y: value },
+    });
+  });
+  bindCenteredHeadRange(element, state, "#head-skull-attach-depth", "#head-skull-attach-depth-number", (value) => {
+    state.setFaceFrameJointPositions({
+      "face-front-left-skull-attach": { headZ: value },
+      "face-front-right-skull-attach": { headZ: value },
+    });
+  });
+  bindCenteredHeadRange(element, state, "#head-nasal-root-height", "#head-nasal-root-height-number", (value) => {
+    state.setFaceFrameJointPositions({ "face-profile-nasal-root": { y: value } });
+  });
+  bindCenteredHeadRange(element, state, "#head-nose-height", "#head-nose-height-number", (value) => {
+    state.setFaceFrameJointPositions({ "face-profile-nose-tip": { y: value } });
+  });
+  bindCenteredHeadRange(element, state, "#head-nose-depth", "#head-nose-depth-number", (value) => {
+    state.setFaceFrameJointPositions({ "face-profile-nose-tip": { headZ: value } });
+  });
+  element.querySelector<HTMLButtonElement>("[data-reset-face-frame]")?.addEventListener("click", () => {
+    state.resetFaceFrame();
+  });
   (["x", "y", "z"] as const).forEach((axis) => {
     bindLiveRange(element, state, `#joint-rotation-${axis}`, `[data-joint-rotation-number="${axis}"]`, (value) => {
       if (joint) state.setJointAxisRotation(joint.id, axis, value);
@@ -1340,6 +1445,87 @@ function renderPoseNavigator(
         </div>
       </div>
     </section>`;
+}
+
+function renderCenteredHeadRange(
+  label: string,
+  id: string,
+  min: number,
+  max: number,
+  value: number,
+  defaultValue: number,
+): string {
+  const lower = Math.min(min, max);
+  const upper = Math.max(min, max);
+  const centre = Math.min(upper, Math.max(lower, defaultValue));
+  const rounded = Math.round(Math.min(upper, Math.max(lower, value)));
+  const sliderValue = Math.round(centeredRangeToSlider(rounded, lower, upper, centre));
+  return `<label class="field-label" for="${id}"><span>${escapeHtml(label)}</span>
+    <div class="range-number-control">
+      <input id="${id}" type="range" min="0" max="100" step="1" value="${sliderValue}"
+        data-centered-range data-centered-min="${lower}" data-centered-max="${upper}" data-centered-default="${centre}" />
+      <input id="${id}-number" type="number" min="${lower}" max="${upper}" step="1" value="${rounded}" aria-label="${escapeHtml(label)} 숫자 입력" />
+    </div>
+  </label>`;
+}
+
+function centeredRangeToSlider(value: number, min: number, max: number, centre: number): number {
+  if (max <= min) return 50;
+  if (value <= centre) return centre <= min ? 0 : 50 * (value - min) / (centre - min);
+  return centre >= max ? 100 : 50 + 50 * (value - centre) / (max - centre);
+}
+
+function centeredSliderToRange(sliderValue: number, min: number, max: number, centre: number): number {
+  const normalized = Math.min(100, Math.max(0, sliderValue));
+  if (normalized <= 50) return min + (centre - min) * normalized / 50;
+  return centre + (max - centre) * (normalized - 50) / 50;
+}
+
+function bindCenteredHeadRange(
+  element: HTMLElement,
+  state: RigState,
+  rangeSelector: string,
+  numberSelector: string,
+  update: (value: number) => void,
+): void {
+  const range = element.querySelector<HTMLInputElement>(rangeSelector);
+  const number = element.querySelector<HTMLInputElement>(numberSelector);
+  if (!range) return;
+  const min = Number(range.dataset.centeredMin);
+  const max = Number(range.dataset.centeredMax);
+  const centre = Number(range.dataset.centeredDefault);
+  if (![min, max, centre].every(Number.isFinite)) return;
+
+  const applyRange = (live: boolean) => {
+    const value = Math.round(centeredSliderToRange(range.valueAsNumber, min, max, centre));
+    if (live) {
+      if (element.dataset.liveRangeEditing !== "true") state.beginHistoryTransaction();
+      element.dataset.liveRangeEditing = "true";
+    } else {
+      delete element.dataset.liveRangeEditing;
+    }
+    if (number) number.value = String(value);
+    update(value);
+    if (!live) state.endHistoryTransaction();
+  };
+
+  range.addEventListener("input", () => applyRange(true));
+  range.addEventListener("change", () => applyRange(false));
+  range.addEventListener("blur", () => {
+    if (element.dataset.liveRangeEditing === "true") applyRange(false);
+  });
+  number?.addEventListener("change", () => {
+    if (!Number.isFinite(number.valueAsNumber)) {
+      number.value = String(Math.round(centeredSliderToRange(range.valueAsNumber, min, max, centre)));
+      return;
+    }
+    const value = Math.min(max, Math.max(min, number.valueAsNumber));
+    range.value = String(Math.round(centeredRangeToSlider(value, min, max, centre)));
+    number.value = String(value);
+    state.beginHistoryTransaction();
+    update(value);
+    state.endHistoryTransaction();
+  });
 }
 
 function bindLiveRange(

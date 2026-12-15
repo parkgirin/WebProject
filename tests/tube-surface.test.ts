@@ -161,6 +161,27 @@ test("connected tubes always erase their shared interior joint arcs", () => {
   assert.match(maskFor("left-shoulder"), /data-mask-surface-id="torso-surface"/);
 });
 
+test("tube junctions connect when authored edges share their end joint", () => {
+  const rig = createDefaultRig();
+  const upperArm = rig.faces.find((face) => face.id === "left-upper-arm")!;
+  const lowerArm = rig.faces.find((face) => face.id === "left-lower-arm")!;
+  // Both lines terminate at the elbow. Frame triangles use this winding
+  // regularly, so the join cannot depend on one line starting there.
+  upperArm.cameraFacingLimb = { startJointId: "left-shoulder", endJointId: "left-elbow" };
+  lowerArm.cameraFacingLimb = { startJointId: "left-wrist", endJointId: "left-elbow" };
+  rig.joints.find((joint) => joint.id === "left-elbow")!.bodyVisible = false;
+  const host = { innerHTML: "" } as SVGSVGElement;
+  const viewState: EditorViewState = {
+    outlinesVisible: true, hideSameJointEdges: true, selectedFaceId: null, selectedTarget: "joint",
+    inspectorTab: "selection", editBodyProportions: false, activeTool: "select", paintColor: "#dca27b",
+    paintPaletteId: null,
+  };
+
+  renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
+
+  assert.match(host.innerHTML, /data-bridge-joint-id="left-elbow"/);
+});
+
 test("projected circle connections follow the two common external tangents", () => {
   const start = { x: 80, y: 120 };
   const end = { x: 230, y: 210 };
@@ -206,6 +227,22 @@ test("tube side silhouettes and terminal caps share the same projected 3D rings"
   assert.ok(geometry.startSection.includes(geometry.side[3]));
   assert.notEqual(geometry.side[0], geometry.side[3]);
   assert.notEqual(geometry.side[1], geometry.side[2]);
+});
+
+test("unequal sphere tubes use external tangent contact rings", () => {
+  const rig = createDefaultRig();
+  rig.perspectiveEnabled = false;
+  rig.viewYRotation = 0;
+  rig.worldRotation = { x: 0, y: 0, z: 0 };
+  const start = { x: 100, y: 100, z: 0 };
+  const end = { x: 300, y: 100, z: 0 };
+  const geometry = getProjectedTubeGeometry(rig, start, end, 10, 30)!;
+  const tangentScale = Math.sqrt(1 - .1 ** 2);
+
+  assert.ok(Math.abs(geometry.startSectionRadius - 10 * tangentScale) < 1e-8);
+  assert.ok(Math.abs(geometry.endSectionRadius - 30 * tangentScale) < 1e-8);
+  assert.deepEqual(geometry.startCenter, projectPoint(rig, { x: 99, y: 100 }, 0));
+  assert.deepEqual(geometry.endCenter, projectPoint(rig, { x: 297, y: 100 }, 0));
 });
 
 test("tube section sample identities do not rotate with the camera", () => {
@@ -312,7 +349,7 @@ test("saved standard rigs migrate their limb faces to camera-facing rendering", 
   assert.equal(rig.joints.find((joint) => joint.id === "chest")?.isVirtual, undefined);
 });
 
-test("neck uses the same camera-facing cylinder boundary as limbs", () => {
+test("neck uses the same sphere-tangent tube boundary as limbs", () => {
   const rig = createDefaultRig();
   const neckBase = rig.joints.find((joint) => joint.id === "neck-base")!;
   const head = rig.joints.find((joint) => joint.id === "head")!;
@@ -321,18 +358,22 @@ test("neck uses the same camera-facing cylinder boundary as limbs", () => {
   head.z = 36;
 
   const surface = getCameraFacingLimbSurface(rig, "neck-base", "head")!;
+  const start = getJointWorldTransform(rig, "neck-base");
+  const end = getJointWorldTransform(rig, "head");
+  const distance = Math.hypot(end.x - start.x, end.y - start.y, head.z - neckBase.z);
+  const tangentScale = Math.sqrt(1 - ((neckBase.radius - head.radius) / distance) ** 2);
 
   assert.ok(surface);
   assert.ok(Math.abs(Math.hypot(
     surface.points[0].x - surface.points[3].x,
     surface.points[0].y - surface.points[3].y,
     surface.points[0].z - surface.points[3].z,
-  ) - neckBase.radius * 2) < 1e-8);
+  ) - neckBase.radius * tangentScale * 2) < 1e-8);
   assert.ok(Math.abs(Math.hypot(
     surface.points[1].x - surface.points[2].x,
     surface.points[1].y - surface.points[2].y,
     surface.points[1].z - surface.points[2].z,
-  ) - head.radius * 2) < 1e-8);
+  ) - head.radius * tangentScale * 2) < 1e-8);
 });
 
 test("head, neck-base, and torso clip the neck through shared local-depth masks", () => {

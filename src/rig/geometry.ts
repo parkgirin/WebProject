@@ -44,6 +44,9 @@ export interface ProjectedTubeGeometry {
   axis: Point3;
   basisU: Point3;
   basisV: Point3;
+  /** Radius of the actual tangent ring at each end, not the endpoint sphere radius. */
+  startSectionRadius: number;
+  endSectionRadius: number;
   startSection: Point[];
   endSection: Point[];
   startSectionDepths: number[];
@@ -73,6 +76,41 @@ function getTubeSectionFrame(start: Point3, end: Point3): {
 }
 
 /**
+ * Finds the two circular contact rings of the cone externally tangent to two
+ * endpoint spheres. Equal radii intentionally reduce to the old capsule
+ * equators. A sphere contained by the other has no external tangent cone, so
+ * callers retain the centred-ring fallback for that degenerate connection.
+ */
+function getSphereTangentRings(
+  start: Point3,
+  end: Point3,
+  startRadius: number,
+  endRadius: number,
+): { startCenter: Point3; endCenter: Point3; startRadius: number; endRadius: number } | null {
+  const delta = { x: end.x - start.x, y: end.y - start.y, z: end.z - start.z };
+  const distance = Math.hypot(delta.x, delta.y, delta.z);
+  if (distance <= 1e-9) return null;
+  const axis = { x: delta.x / distance, y: delta.y / distance, z: delta.z / distance };
+  const axialNormal = (startRadius - endRadius) / distance;
+  if (Math.abs(axialNormal) >= 1 - 1e-9) return null;
+  const radialScale = Math.sqrt(Math.max(0, 1 - axialNormal * axialNormal));
+  return {
+    startCenter: {
+      x: start.x + axis.x * axialNormal * startRadius,
+      y: start.y + axis.y * axialNormal * startRadius,
+      z: start.z + axis.z * axialNormal * startRadius,
+    },
+    endCenter: {
+      x: end.x + axis.x * axialNormal * endRadius,
+      y: end.y + axis.y * axialNormal * endRadius,
+      z: end.z + axis.z * axialNormal * endRadius,
+    },
+    startRadius: startRadius * radialScale,
+    endRadius: endRadius * radialScale,
+  };
+}
+
+/**
  * Project two real circular tube sections and derive the two longitudinal
  * silhouette edges from their shared convex boundary. The returned side and
  * terminal section therefore use the exact same 3D ring samples.
@@ -88,6 +126,13 @@ export function getProjectedTubeGeometry(
   const frame = getTubeSectionFrame(start, end);
   if (!frame || sides < 8) return null;
   const { axis, basisU, basisV } = frame;
+  // A tube joins a sphere at a tangent ring, rather than at the sphere's
+  // centre plane. This is essential when the two endpoint radii differ.
+  const tangent = getSphereTangentRings(start, end, startRadius, endRadius);
+  const startRingCenter = tangent?.startCenter ?? start;
+  const endRingCenter = tangent?.endCenter ?? end;
+  const startRingRadius = tangent?.startRadius ?? startRadius;
+  const endRingRadius = tangent?.endRadius ?? endRadius;
   const section = (center: Point3, radius: number) => {
     const modelPoints = Array.from({ length: sides }, (_, index) => {
       const angle = Math.PI * 2 * index / sides;
@@ -104,8 +149,8 @@ export function getProjectedTubeGeometry(
       depths: modelPoints.map((point) => getCameraZ(rig, point, point.z)),
     };
   };
-  const startRing = section(start, startRadius);
-  const endRing = section(end, endRadius);
+  const startRing = section(startRingCenter, startRingRadius);
+  const endRing = section(endRingCenter, endRingRadius);
   const startSection = startRing.points;
   const endSection = endRing.points;
   type SectionPoint = { point: Point; section: 0 | 1 };
@@ -150,14 +195,16 @@ export function getProjectedTubeGeometry(
     axis,
     basisU,
     basisV,
+    startSectionRadius: startRingRadius,
+    endSectionRadius: endRingRadius,
     startSection,
     endSection,
     startSectionDepths: startRing.depths,
     endSectionDepths: endRing.depths,
-    startCenter: projectPoint(rig, start, start.z),
-    endCenter: projectPoint(rig, end, end.z),
-    startCenterDepth: getCameraZ(rig, start, start.z),
-    endCenterDepth: getCameraZ(rig, end, end.z),
+    startCenter: projectPoint(rig, startRingCenter, startRingCenter.z),
+    endCenter: projectPoint(rig, endRingCenter, endRingCenter.z),
+    startCenterDepth: getCameraZ(rig, startRingCenter, startRingCenter.z),
+    endCenterDepth: getCameraZ(rig, endRingCenter, endRingCenter.z),
     side,
   };
 }
@@ -216,6 +263,11 @@ export function getCameraFacingConnectionSurface(
     z: endModel.z - startModel.z,
   });
   if (!axis) return null;
+  const tangent = getSphereTangentRings(startModel, endModel, startRadius, endRadius);
+  const startCenter = tangent?.startCenter ?? startModel;
+  const endCenter = tangent?.endCenter ?? endModel;
+  const startRingRadius = tangent?.startRadius ?? startRadius;
+  const endRingRadius = tangent?.endRadius ?? endRadius;
   const camera = getCameraBasis(rig);
   const basisU = normalizeVector3(crossVector3(axis, camera.forward))
     ?? normalizeVector3(crossVector3(axis, camera.up));
@@ -227,10 +279,10 @@ export function getCameraFacingConnectionSurface(
   });
   return {
     points: [
-      ringPoint(startModel, startRadius, 1),
-      ringPoint(endModel, endRadius, 1),
-      ringPoint(endModel, endRadius, -1),
-      ringPoint(startModel, startRadius, -1),
+      ringPoint(startCenter, startRingRadius, 1),
+      ringPoint(endCenter, endRingRadius, 1),
+      ringPoint(endCenter, endRingRadius, -1),
+      ringPoint(startCenter, startRingRadius, -1),
     ],
   };
 }

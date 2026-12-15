@@ -221,6 +221,26 @@ export interface Face {
     startJointId: string;
     endJointId: string;
   };
+  /**
+   * A single exposed common tangent between an actual art-sphere and a joint
+   * circle.  It may also supply the small planar wedge immediately inside that
+   * tangent; this is not a capsule and therefore cannot add rounded end caps.
+   */
+  sphereTangent?: {
+    shapeId: string;
+    jointId: string;
+    side: "left" | "right";
+    /** Fill the outer cheek/jaw wedge bounded by this tangent. */
+    fill?: "wedge";
+  };
+  /** A topological frame triangle with a fixed winding and three shared edges. */
+  frameTriangle?: {
+    jointIds: [string, string, string];
+    /** Existing edge faces in the same cyclic order, if the triangle shares them. */
+    edgeFaceIds?: [string | undefined, string | undefined, string | undefined];
+    /** A point inside the framed volume used to select the exterior tangent plane. */
+    interiorJointId?: string;
+  };
   rotationTarget: FaceRotationTarget;
   color?: string;
   paletteId?: string;

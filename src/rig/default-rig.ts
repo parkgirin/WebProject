@@ -4,10 +4,11 @@ import {
   createDefaultFaceFrameFaces,
   createDefaultFaceFrameJoint,
   createDefaultFaceFrontJoints,
+  createDefaultFaceSkullJawAttachJoints,
   createDefaultFaceProfileJoints,
-  createDefaultUpperHeadSphere,
   DEFAULT_HEAD_VERTICAL_OFFSET,
   DEFAULT_HEAD_SPHERE_RADIUS,
+  HEAD_LOWER_FRAME_GROUP_ID,
 } from "./head-silhouette.ts";
 
 export function createDefaultRig(): Rig {
@@ -30,6 +31,7 @@ export function createDefaultRig(): Rig {
     palette: [],
     groups: [
       { id: "head", name: "머리", visible: true, order: 40 },
+      { id: HEAD_LOWER_FRAME_GROUP_ID, name: "두상 · 하관 프레임", visible: true, order: 41 },
       { id: "torso", name: "몸통", visible: true, order: 30 },
       { id: "left-arm", name: "왼팔", visible: true, order: 20 },
       { id: "right-arm", name: "오른팔", visible: true, order: 20 },
@@ -53,6 +55,7 @@ export function createDefaultRig(): Rig {
       createDefaultFaceFrameJoint(depth.chest),
       ...createDefaultFaceProfileJoints(depth.chest),
       ...createDefaultFaceFrontJoints(depth.chest),
+      ...createDefaultFaceSkullJawAttachJoints(depth.chest),
       { id: "left-shoulder", groupId: "left-arm", parentJointId: "chest", x: -shoulderOffset, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, surfaceProfileId: "rounded-rect", surfaceScale: { x: 1, y: 1, z: 1 }, capsuleFlatAxes: ["x"], capsuleFlatLengths: { x: preset.shoulderFlatLength }, capsuleAxisExpansionRules: { x: { mode: "directional", fixedSide: -1 } }, capsuleFlatAlignment: "peer-outward", axes: [{ id: "upper-arm", angle: 90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 18, guideVisible: true, bodyVisible: true },
       { id: "right-shoulder", groupId: "right-arm", parentJointId: "chest", x: shoulderOffset, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, surfaceProfileId: "rounded-rect", surfaceScale: { x: 1, y: 1, z: 1 }, capsuleFlatAxes: ["x"], capsuleFlatLengths: { x: preset.shoulderFlatLength }, capsuleAxisExpansionRules: { x: { mode: "directional", fixedSide: -1 } }, capsuleFlatAlignment: "peer-outward", axes: [{ id: "upper-arm", angle: -90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 22, guideVisible: true, bodyVisible: true },
       { id: "left-elbow", groupId: "left-arm", parentJointId: "left-shoulder", parentAnchor: { type: "capsule-end", role: "outer" }, x: -preset.armSegmentLength, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, axes: [{ id: "lower-arm", angle: 90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 18, guideVisible: true, bodyVisible: true },
@@ -73,7 +76,6 @@ export function createDefaultRig(): Rig {
     ],
     artShapes: [
       { id: "head-base", kind: "sphere", vertices: [{ id: "center", source: "joint-center", jointId: "head", offsetX: 0, offsetY: DEFAULT_HEAD_VERTICAL_OFFSET }], radius: DEFAULT_HEAD_SPHERE_RADIUS, groupId: "head", layerOrder: 31, compositeMode: "paint", compositeGroupId: "composite-head-base" },
-      createDefaultUpperHeadSphere(),
     ],
     faces: [
       {

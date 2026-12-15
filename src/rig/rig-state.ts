@@ -10,7 +10,14 @@ import {
   type Rig,
   type RigLimits,
 } from "./types.ts";
-import { DEFAULT_HEAD_SPHERE_RADIUS, normalizeDefaultHeadSilhouette } from "./head-silhouette.ts";
+import {
+  createDefaultFaceFrontJoints,
+  createDefaultFaceProfileJoints,
+  createDefaultFaceSkullJawAttachJoints,
+  DEFAULT_HEAD_SPHERE_RADIUS,
+  DEFAULT_HEAD_VERTICAL_OFFSET,
+  normalizeDefaultHeadSilhouette,
+} from "./head-silhouette.ts";
 
 function isValidAxisExpansionRule(rule: AxisExpansionRule | undefined): boolean {
   return Boolean(rule && (rule.mode === "centered" || rule.mode === "directional")
@@ -466,6 +473,24 @@ export function validateRig(
   ))) errors.push("Invalid element layer visibility");
   if (rig.surfaceVisibility && Object.entries(rig.surfaceVisibility).some(([id, visible]) => !id.trim() || typeof visible !== "boolean")) {
     errors.push("Invalid generated surface visibility");
+  }
+  const head = rig.joints.find((joint) => joint.id === "head");
+  const faceFrame = rig.joints.find((joint) => joint.id === "face-frame");
+  const cranialFrameJoints = rig.joints.filter((joint) => [
+    "face-profile-nasal-root", "face-front-left-skull-attach", "face-front-right-skull-attach",
+  ].includes(joint.id));
+  const headShape = (rig.artShapes ?? []).find((shape) => shape.id === "head-base" && shape.kind === "sphere");
+  if (head && faceFrame && headShape) {
+    const centerOffsetY = headShape.vertices[0]?.source === "joint-center"
+      ? headShape.vertices[0].offsetY : 0;
+    const radius = headShape.radius ?? DEFAULT_HEAD_SPHERE_RADIUS;
+    for (const joint of cranialFrameJoints.filter((candidate) => candidate.parentJointId === faceFrame.id)) {
+      const relativeY = faceFrame.y + joint.y - (centerOffsetY ?? 0);
+      const relativeZ = joint.z - head.z;
+      if (Math.hypot(joint.x, relativeY, relativeZ) + joint.radius > radius + 1e-7) {
+        errors.push(`${joint.id} must remain inside head-base`);
+      }
+    }
   }
 
   if (!isHexColor(rig.defaultColor)) {
@@ -2256,6 +2281,205 @@ export class RigState {
     this.notify();
   }
 
+  /**
+   * Adjust face-frame children in head-local coordinates. This is intentionally
+   * narrower than the generic world-position editor: the head workspace needs
+   * symmetric, pose-stable controls for its jaw and nasal landmarks.
+   */
+  public setFaceFrameJointPositions(
+    positions: Record<string, Partial<{ x: number; y: number; headZ: number }>>,
+  ): void {
+    const head = this.rig.joints.find((joint) => joint.id === "head");
+    const frame = this.rig.joints.find((joint) => joint.id === "face-frame");
+    if (!head || !frame) return;
+    let changed = false;
+    for (const [jointId, position] of Object.entries(positions)) {
+      const joint = this.rig.joints.find((candidate) => candidate.id === jointId);
+      if (!joint || joint.parentJointId !== frame.id) continue;
+      // The nasal-root remains an independently editable cranial node. Skull
+      // attachment nodes are fitted below: their entered coordinates are a
+      // preferred contact direction, not an unconstrained final position.
+      if (joint.id === "face-profile-nasal-root") {
+        const headShape = (this.rig.artShapes ?? []).find((shape) => shape.id === "head-base"
+          && shape.kind === "sphere");
+        const centerOffsetY = headShape?.vertices[0]?.source === "joint-center"
+          ? headShape.vertices[0].offsetY : 0;
+        const radius = headShape?.radius ?? DEFAULT_HEAD_SPHERE_RADIUS;
+        const x = position.x ?? joint.x;
+        const y = frame.y + (position.y ?? joint.y) - (centerOffsetY ?? 0);
+        const z = position.headZ ?? joint.z - head.z;
+        if (Math.hypot(x, y, z) + joint.radius > radius + 1e-7) continue;
+      }
+      if (position.x !== undefined && Number.isFinite(position.x)) {
+        joint.x = position.x;
+        joint.baseOffset = { ...(joint.baseOffset ?? { x: joint.x, y: joint.y, z: joint.z - frame.z }), x: joint.x };
+        changed = true;
+      }
+      if (position.y !== undefined && Number.isFinite(position.y)) {
+        joint.y = position.y;
+        joint.baseOffset = { ...(joint.baseOffset ?? { x: joint.x, y: joint.y, z: joint.z - frame.z }), y: joint.y };
+        changed = true;
+      }
+      if (position.headZ !== undefined && Number.isFinite(position.headZ)) {
+        joint.z = head.z + position.headZ;
+        joint.baseZ = joint.z;
+        joint.baseOffset = { ...(joint.baseOffset ?? { x: joint.x, y: joint.y, z: 0 }), z: joint.z - frame.z };
+        changed = true;
+      }
+    }
+    const updatesSkullConnection = Object.keys(positions).some((jointId) => [
+      "face-front-left-jaw", "face-front-right-jaw",
+      "face-front-left-skull-attach", "face-front-right-skull-attach",
+    ].includes(jointId));
+    if (updatesSkullConnection && this.fitSkullJawAttachmentsToTangent()) changed = true;
+    if (changed) this.notify();
+  }
+
+  /**
+   * Place each hidden skull attachment sphere on the internal tangent of the
+   * head sphere and its jaw sphere. The attachment's current coordinate is a
+   * style direction: it selects one valid tangent from the circle of possible
+   * tangent planes, while the resulting tube always shares the skull's outer
+   * tangent plane and therefore cannot introduce a silhouette kink.
+   */
+  private fitSkullJawAttachmentsToTangent(): boolean {
+    const head = this.rig.joints.find((joint) => joint.id === "head");
+    const frame = this.rig.joints.find((joint) => joint.id === "face-frame");
+    const headShape = (this.rig.artShapes ?? []).find((shape) => shape.id === "head-base" && shape.kind === "sphere");
+    if (!head || !frame || !headShape) return false;
+    const centerOffsetY = headShape.vertices[0]?.source === "joint-center"
+      ? headShape.vertices[0].offsetY : 0;
+    const skullRadius = headShape.radius ?? DEFAULT_HEAD_SPHERE_RADIUS;
+    let changed = false;
+    for (const side of ["left", "right"] as const) {
+      const attachment = this.rig.joints.find((joint) => joint.id === `face-front-${side}-skull-attach`);
+      const jaw = this.rig.joints.find((joint) => joint.id === `face-front-${side}-jaw`);
+      if (!attachment || !jaw || attachment.parentJointId !== frame.id || jaw.parentJointId !== frame.id) continue;
+      let jawVector = {
+        x: jaw.x,
+        y: frame.y + jaw.y - centerOffsetY,
+        z: jaw.z - head.z,
+      };
+      let jawDistance = Math.hypot(jawVector.x, jawVector.y, jawVector.z);
+      const minimumTangentDistance = Math.abs(skullRadius - jaw.radius) + 1e-5;
+      // A sphere completely inside the skull has no external common tangent.
+      // Keep the editable jaw frame viable by moving only this impossible
+      // configuration to the nearest valid external-tangent position.
+      if (jawDistance < minimumTangentDistance) {
+        const fallback = {
+          x: attachment.x,
+          y: frame.y + attachment.y - centerOffsetY,
+          z: attachment.z - head.z,
+        };
+        const fallbackLength = Math.hypot(fallback.x, fallback.y, fallback.z);
+        const direction = jawDistance > 1e-8
+          ? { x: jawVector.x / jawDistance, y: jawVector.y / jawDistance, z: jawVector.z / jawDistance }
+          : fallbackLength > 1e-8
+            ? { x: fallback.x / fallbackLength, y: fallback.y / fallbackLength, z: fallback.z / fallbackLength }
+            : { x: side === "left" ? -1 : 1, y: 0, z: 0 };
+        jawVector = {
+          x: direction.x * minimumTangentDistance,
+          y: direction.y * minimumTangentDistance,
+          z: direction.z * minimumTangentDistance,
+        };
+        jawDistance = minimumTangentDistance;
+        jaw.x = jawVector.x;
+        jaw.y = jawVector.y - frame.y + centerOffsetY;
+        jaw.z = head.z + jawVector.z;
+        jaw.baseZ = jaw.z;
+        jaw.baseOffset = { x: jaw.x, y: jaw.y, z: jaw.z - frame.z };
+        changed = true;
+      }
+      const cosine = (skullRadius - jaw.radius) / jawDistance;
+      if (Math.abs(cosine) >= 1 - 1e-8) continue;
+      const jawDirection = {
+        x: jawVector.x / jawDistance,
+        y: jawVector.y / jawDistance,
+        z: jawVector.z / jawDistance,
+      };
+      const requested = {
+        x: attachment.x,
+        y: frame.y + attachment.y - centerOffsetY,
+        z: attachment.z - head.z,
+      };
+      const requestedLength = Math.hypot(requested.x, requested.y, requested.z);
+      const requestedDirection = requestedLength > 1e-8
+        ? { x: requested.x / requestedLength, y: requested.y / requestedLength, z: requested.z / requestedLength }
+        : { x: side === "left" ? -1 : 1, y: 0, z: 0 };
+      const projection = requestedDirection.x * jawDirection.x
+        + requestedDirection.y * jawDirection.y + requestedDirection.z * jawDirection.z;
+      let tangentDirection = {
+        x: requestedDirection.x - jawDirection.x * projection,
+        y: requestedDirection.y - jawDirection.y * projection,
+        z: requestedDirection.z - jawDirection.z * projection,
+      };
+      let tangentLength = Math.hypot(tangentDirection.x, tangentDirection.y, tangentDirection.z);
+      if (tangentLength <= 1e-8) {
+        tangentDirection = { x: -jawDirection.y, y: jawDirection.x, z: 0 };
+        tangentLength = Math.hypot(tangentDirection.x, tangentDirection.y);
+        if (tangentLength <= 1e-8) {
+          tangentDirection = { x: 1, y: 0, z: 0 };
+          tangentLength = 1;
+        }
+      }
+      const radial = Math.sqrt(1 - cosine * cosine);
+      const normal = {
+        x: jawDirection.x * cosine + tangentDirection.x / tangentLength * radial,
+        y: jawDirection.y * cosine + tangentDirection.y / tangentLength * radial,
+        z: jawDirection.z * cosine + tangentDirection.z / tangentLength * radial,
+      };
+      const attachmentDistance = Math.max(0, skullRadius - attachment.radius);
+      const next = {
+        x: normal.x * attachmentDistance,
+        y: normal.y * attachmentDistance - frame.y + centerOffsetY,
+        z: head.z + normal.z * attachmentDistance,
+      };
+      if (Math.abs(attachment.x - next.x) > 1e-8 || Math.abs(attachment.y - next.y) > 1e-8
+        || Math.abs(attachment.z - next.z) > 1e-8) {
+        attachment.x = next.x;
+        attachment.y = next.y;
+        attachment.z = next.z;
+        attachment.baseZ = next.z;
+        attachment.baseOffset = { x: next.x, y: next.y, z: next.z - frame.z };
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /** Fit all editable lower-face and nasal frame nodes to the current skull sphere. */
+  public resetFaceFrame(): void {
+    const head = this.rig.joints.find((joint) => joint.id === "head");
+    const frame = this.rig.joints.find((joint) => joint.id === "face-frame");
+    if (!head || !frame) return;
+    const headShape = (this.rig.artShapes ?? []).find((shape) => shape.id === "head-base" && shape.kind === "sphere");
+    const headRadius = headShape?.radius ?? DEFAULT_HEAD_SPHERE_RADIUS;
+    const headCenterOffsetY = headShape?.vertices[0]?.source === "joint-center"
+      ? headShape.vertices[0].offsetY : DEFAULT_HEAD_VERTICAL_OFFSET;
+    const scale = headRadius / DEFAULT_HEAD_SPHERE_RADIUS;
+    const defaults = [
+      ...createDefaultFaceProfileJoints(head.z),
+      ...createDefaultFaceFrontJoints(head.z),
+      ...createDefaultFaceSkullJawAttachJoints(head.z),
+    ];
+    let changed = false;
+    for (const defaultJoint of defaults) {
+      const joint = this.rig.joints.find((candidate) => candidate.id === defaultJoint.id);
+      if (!joint || joint.parentJointId !== frame.id) continue;
+      // The stock frame was authored with face-frame and head-base both at
+      // DEFAULT_HEAD_VERTICAL_OFFSET, so defaultJoint.y is its skull-local Y.
+      joint.x = defaultJoint.x * scale;
+      joint.y = headCenterOffsetY - frame.y + defaultJoint.y * scale;
+      joint.z = head.z + (defaultJoint.z - head.z) * scale;
+      joint.baseZ = joint.z;
+      joint.baseOffset = { x: joint.x, y: joint.y, z: joint.z - frame.z };
+      joint.radius = defaultJoint.radius * scale;
+      changed = true;
+    }
+    if (this.fitSkullJawAttachmentsToTangent()) changed = true;
+    if (changed) this.notify();
+  }
+
   /** Replace body-type depth while retaining the pose offset from the previous body type. */
   public setJointBaseZ(jointId: string, z: number, legacyBaseZ = this.getJoint(jointId).z): void {
     if (!Number.isFinite(z) || !Number.isFinite(legacyBaseZ)) return;
@@ -3295,6 +3519,7 @@ function getFaceJointIds(rig: Rig, face: Rig["faces"][number]): string[] {
   if (face.cameraFacingLimb) {
     return [face.cameraFacingLimb.startJointId, face.cameraFacingLimb.endJointId];
   }
+  if (face.frameTriangle) return [...face.frameTriangle.jointIds];
   if (face.proceduralSurface === "peer-capsule" && face.rotationTarget.type === "peer") {
     const peerGroupId = face.rotationTarget.peerGroupId;
     return [...(rig.peerGroups.find((group) => group.id === peerGroupId)?.jointIds ?? [])];
