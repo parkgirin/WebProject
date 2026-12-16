@@ -1,5 +1,5 @@
 import type { ArtCompositeMode, ArtShape, ArtShapeVertex, Face, Rig } from "../rig/types.ts";
-import { getArtShapeVertexPoint, getAxisPoint, getAxisWorldAngle, getCameraBasis, getCameraFacingFaceSurface, getCameraZ, getFacePoints, getJointParentWorldTransform, getJointViewRadius, getJointWorldTransform, getPeerGroupPivot, getProjectedCircleConnectionSurface, getProjectedTubeGeometry, getProjectionScale, projectPoint, projectSphereCircle, type Point, type Point3, type ProjectedCircle, type ProjectedTubeGeometry } from "../rig/geometry.ts";
+import { getArtShapeVertexPoint, getAxisPoint, getAxisWorldAngle, getCameraBasis, getCameraFacingFaceSurface, getCameraZ, getCommonSphereTangentPlane, getFacePoints, getJointParentWorldTransform, getJointViewRadius, getJointWorldTransform, getPeerGroupPivot, getProjectedCircleConnectionSurface, getProjectedTubeGeometry, getProjectionScale, projectPoint, projectSphereCircle, type Point, type Point3, type ProjectedCircle, type ProjectedTubeGeometry } from "../rig/geometry.ts";
 import { boundsOf, boundsOverlap, polygonDepthAt, renderPrimitiveOf, sphereDepthAt, surfaceDepthRange, tubeCapDepthAt, tubeCoordinatesAt, tubeDepthAt, vectorGraphicElementOf, type CapsuleSurfaceSet, type PolygonRenderSurface, type RenderSurface, type SphereRenderSurface, type TubeRenderSurface } from "../rig/surface-geometry.ts";
 import type { EditorSelection, EditorViewState } from "./types.ts";
 import { createLegacySphericalHeadRenderRig } from "../rig/head-silhouette.ts";
@@ -673,99 +673,20 @@ export function renderSvgEditor(
         : faceDefinitions.find(matchesPair);
     });
     if (!frameEdges.every(Boolean)) return null;
-    const firstEdge = { x: second.world.x - first.world.x, y: second.world.y - first.world.y, z: second.world.z - first.world.z };
-    const secondEdge = { x: third.world.x - first.world.x, y: third.world.y - first.world.y, z: third.world.z - first.world.z };
-    const authoredNormal = {
-      x: firstEdge.y * secondEdge.z - firstEdge.z * secondEdge.y,
-      y: firstEdge.z * secondEdge.x - firstEdge.x * secondEdge.z,
-      z: firstEdge.x * secondEdge.y - firstEdge.y * secondEdge.x,
-    };
-    const authoredNormalLength = Math.hypot(authoredNormal.x, authoredNormal.y, authoredNormal.z);
-    if (authoredNormalLength <= 1e-8) return null;
-    const faceCenter = {
-      x: (first.world.x + second.world.x + third.world.x) / 3,
-      y: (first.world.y + second.world.y + third.world.y) / 3,
-      z: (first.world.z + second.world.z + third.world.z) / 3,
-    };
-
-    // A frame face belongs to the surface of its three joint spheres, not to
-    // the triangle formed by their centres.  Solve the common tangent plane:
-    // n·(B - A) = rA - rB and n·(C - A) = rA - rC.  Its three contact points
-    // A + n rA, B + n rB and C + n rC are therefore coplanar.  The mesh
-    // centre chooses the outward one of the two valid tangent planes.
     const firstRadius = bodyRadiusOf(jointIds[0]);
     const secondRadius = bodyRadiusOf(jointIds[1]);
     const thirdRadius = bodyRadiusOf(jointIds[2]);
-    const firstSquared = firstEdge.x ** 2 + firstEdge.y ** 2 + firstEdge.z ** 2;
-    const secondSquared = secondEdge.x ** 2 + secondEdge.y ** 2 + secondEdge.z ** 2;
-    const edgeDot = firstEdge.x * secondEdge.x + firstEdge.y * secondEdge.y + firstEdge.z * secondEdge.z;
-    const gramDeterminant = firstSquared * secondSquared - edgeDot ** 2;
-    const firstDifference = firstRadius - secondRadius;
-    const secondDifference = firstRadius - thirdRadius;
-    let normal: Point3 | null = null;
-    let hasTangentPlane = false;
-    if (gramDeterminant > 1e-8) {
-      const firstCoefficient = (firstDifference * secondSquared - secondDifference * edgeDot) / gramDeterminant;
-      const secondCoefficient = (secondDifference * firstSquared - firstDifference * edgeDot) / gramDeterminant;
-      const inPlaneNormal = {
-        x: firstEdge.x * firstCoefficient + secondEdge.x * secondCoefficient,
-        y: firstEdge.y * firstCoefficient + secondEdge.y * secondCoefficient,
-        z: firstEdge.z * firstCoefficient + secondEdge.z * secondCoefficient,
-      };
-      const inPlaneSquared = inPlaneNormal.x ** 2 + inPlaneNormal.y ** 2 + inPlaneNormal.z ** 2;
-      if (inPlaneSquared <= 1 + 1e-8) {
-        const remainingLength = Math.sqrt(Math.max(0, 1 - inPlaneSquared));
-        const perpendicular = {
-          x: authoredNormal.x / authoredNormalLength * remainingLength,
-          y: authoredNormal.y / authoredNormalLength * remainingLength,
-          z: authoredNormal.z / authoredNormalLength * remainingLength,
-        };
-        const positive = {
-          x: inPlaneNormal.x + perpendicular.x,
-          y: inPlaneNormal.y + perpendicular.y,
-          z: inPlaneNormal.z + perpendicular.z,
-        };
-        const negative = {
-          x: inPlaneNormal.x - perpendicular.x,
-          y: inPlaneNormal.y - perpendicular.y,
-          z: inPlaneNormal.z - perpendicular.z,
-        };
-        const interior = interiorJointId ? frameVertex(interiorJointId)?.world : frameMeshCenter;
-        const outwardDirection = interior && {
-          x: faceCenter.x - interior.x,
-          y: faceCenter.y - interior.y,
-          z: faceCenter.z - interior.z,
-        };
-        const score = (candidate: Point3, direction: Point3) => candidate.x * direction.x + candidate.y * direction.y + candidate.z * direction.z;
-        normal = outwardDirection && Math.abs(score(positive, outwardDirection)) > 1e-7
-          ? (score(positive, outwardDirection) >= score(negative, outwardDirection) ? positive : negative)
-          : (score(positive, authoredNormal) >= score(negative, authoredNormal) ? positive : negative);
-        hasTangentPlane = true;
-      }
-    }
-    // Degenerate or non-tangentable triples still render deterministically,
-    // using the authored plane's outward normal rather than centre vertices.
-    if (!normal) normal = {
-      x: authoredNormal.x / authoredNormalLength,
-      y: authoredNormal.y / authoredNormalLength,
-      z: authoredNormal.z / authoredNormalLength,
-    };
     const interior = interiorJointId ? frameVertex(interiorJointId)?.world : frameMeshCenter;
-    const outward = interior
-      ? normal.x * (faceCenter.x - interior.x) + normal.y * (faceCenter.y - interior.y) + normal.z * (faceCenter.z - interior.z)
-      : 0;
-    // Negating a solved tangent normal would no longer satisfy the three
-    // radius equations. Only the degenerate fallback can be freely flipped.
-    if (!hasTangentPlane && outward < -1e-7) normal = { x: -normal.x, y: -normal.y, z: -normal.z };
+    const tangentPlane = getCommonSphereTangentPlane([
+      { center: first.world, radius: firstRadius },
+      { center: second.world, radius: secondRadius },
+      { center: third.world, radius: thirdRadius },
+    ], interior);
+    if (!tangentPlane) return null;
+    const { normal } = tangentPlane;
     const cameraFacing = normal.x * getCameraBasis(rig).forward.x + normal.y * getCameraBasis(rig).forward.y + normal.z * getCameraBasis(rig).forward.z;
-    if (Math.abs(outward) > 1e-7 && cameraFacing <= 1e-7) return null;
-    const surfaceVertices = [first, second, third].map((vertex, index) => {
-      const radius = [firstRadius, secondRadius, thirdRadius][index];
-      const world = {
-        x: vertex.world.x + normal!.x * radius,
-        y: vertex.world.y + normal!.y * radius,
-        z: vertex.world.z + normal!.z * radius,
-      };
+    if (cameraFacing <= 1e-7) return null;
+    const surfaceVertices = tangentPlane.contacts.map((world) => {
       return { point: project(world, world.z), depth: getCameraZ(rig, world, world.z) };
     });
     return { points: surfaceVertices.map((vertex) => vertex.point), depths: surfaceVertices.map((vertex) => vertex.depth) };
@@ -3601,7 +3522,9 @@ export function renderSvgEditor(
     return {
       ...item,
       depth: renderedDepthOf(jointId),
-      ...(frameJointIdSet.has(jointId) ? { connectionGroupId: frameConnectionGroupId, vectorPriority: 2 } : {}),
+      ...(masksEnabled && frameJointIdSet.has(jointId)
+        ? { connectionGroupId: frameConnectionGroupId, vectorPriority: 2 }
+        : {}),
     };
   }), ...faceItems.map((item) => {
     const face = rig.faces.find((candidate) => `face:${candidate.id}` === item.id)!;
@@ -3622,7 +3545,7 @@ export function renderSvgEditor(
     return {
       ...item,
       depth: frameDepth ?? jointIds.reduce((sum, jointId) => sum + renderedDepthOf(jointId), 0) / Math.max(1, jointIds.length),
-      ...(face.frameTriangle || isFrameTube ? {
+      ...(masksEnabled && (face.frameTriangle || isFrameTube) ? {
         connectionGroupId: frameConnectionGroupId,
         vectorPriority: face.frameTriangle ? 0 : 1,
       } : {}),
@@ -4190,8 +4113,10 @@ function compareItemStackOrder(
   first: { groupId?: string; order: number; depth?: number; connectionGroupId?: string; vectorPriority?: number },
   second: { groupId?: string; order: number; depth?: number; connectionGroupId?: string; vectorPriority?: number },
 ): number {
-  // A frame polyhedron is one mesh: its fill must always be below its shared
-  // edge tubes and vertex spheres.  Separate objects still use camera depth.
+  // With masks enabled, a frame uses a stable base paint order and its local
+  // depth masks cut the later tube/sphere paint wherever the face is nearer.
+  // Mask-disabled source mode does not submit this connection priority, so
+  // every complete primitive is ordered directly by its representative depth.
   if (first.connectionGroupId && first.connectionGroupId === second.connectionGroupId) {
     const vectorDifference = (first.vectorPriority ?? 0) - (second.vectorPriority ?? 0);
     if (vectorDifference !== 0) return vectorDifference;

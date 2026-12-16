@@ -17,6 +17,20 @@ export interface Point3 extends Point {
   z: number;
 }
 
+export interface Sphere3 {
+  center: Point3;
+  radius: number;
+}
+
+export interface CommonSphereTangentPlane {
+  /** Unit normal pointing away from the supplied interior reference. */
+  normal: Point3;
+  /** Plane equation: normal dot point = offset. */
+  offset: number;
+  /** One contact point on each sphere, in the same order as the input. */
+  contacts: [Point3, Point3, Point3];
+}
+
 export interface ProjectedCircle {
   center: Point;
   radius: number;
@@ -56,6 +70,84 @@ export interface ProjectedTubeGeometry {
   startCenterDepth: number;
   endCenterDepth: number;
   side: [Point, Point, Point, Point];
+}
+
+/**
+ * Solve one common external tangent plane for three spheres.
+ *
+ * There are normally two solutions. When an interior reference is supplied,
+ * the solution that leaves that point furthest behind the plane is selected;
+ * this makes the result independent of the camera and of triangle winding.
+ * A triple that has no real common tangent plane returns null rather than an
+ * arbitrary centre-plane triangle.
+ */
+export function getCommonSphereTangentPlane(
+  spheres: [Sphere3, Sphere3, Sphere3],
+  interior?: Point3 | null,
+): CommonSphereTangentPlane | null {
+  const [first, second, third] = spheres;
+  const firstEdge = {
+    x: second.center.x - first.center.x,
+    y: second.center.y - first.center.y,
+    z: second.center.z - first.center.z,
+  };
+  const secondEdge = {
+    x: third.center.x - first.center.x,
+    y: third.center.y - first.center.y,
+    z: third.center.z - first.center.z,
+  };
+  const perpendicular = crossVector3(firstEdge, secondEdge);
+  const perpendicularLength = Math.hypot(perpendicular.x, perpendicular.y, perpendicular.z);
+  if (perpendicularLength <= 1e-8) return null;
+
+  const firstSquared = firstEdge.x ** 2 + firstEdge.y ** 2 + firstEdge.z ** 2;
+  const secondSquared = secondEdge.x ** 2 + secondEdge.y ** 2 + secondEdge.z ** 2;
+  const edgeDot = firstEdge.x * secondEdge.x + firstEdge.y * secondEdge.y + firstEdge.z * secondEdge.z;
+  const gramDeterminant = firstSquared * secondSquared - edgeDot ** 2;
+  if (gramDeterminant <= 1e-8) return null;
+
+  const firstDifference = first.radius - second.radius;
+  const secondDifference = first.radius - third.radius;
+  const firstCoefficient = (firstDifference * secondSquared - secondDifference * edgeDot) / gramDeterminant;
+  const secondCoefficient = (secondDifference * firstSquared - firstDifference * edgeDot) / gramDeterminant;
+  const inPlaneNormal = {
+    x: firstEdge.x * firstCoefficient + secondEdge.x * secondCoefficient,
+    y: firstEdge.y * firstCoefficient + secondEdge.y * secondCoefficient,
+    z: firstEdge.z * firstCoefficient + secondEdge.z * secondCoefficient,
+  };
+  const inPlaneSquared = inPlaneNormal.x ** 2 + inPlaneNormal.y ** 2 + inPlaneNormal.z ** 2;
+  if (inPlaneSquared > 1 + 1e-8) return null;
+
+  const remainingLength = Math.sqrt(Math.max(0, 1 - inPlaneSquared));
+  const perpendicularUnit = {
+    x: perpendicular.x / perpendicularLength,
+    y: perpendicular.y / perpendicularLength,
+    z: perpendicular.z / perpendicularLength,
+  };
+  const positive = {
+    x: inPlaneNormal.x + perpendicularUnit.x * remainingLength,
+    y: inPlaneNormal.y + perpendicularUnit.y * remainingLength,
+    z: inPlaneNormal.z + perpendicularUnit.z * remainingLength,
+  };
+  const negative = {
+    x: inPlaneNormal.x - perpendicularUnit.x * remainingLength,
+    y: inPlaneNormal.y - perpendicularUnit.y * remainingLength,
+    z: inPlaneNormal.z - perpendicularUnit.z * remainingLength,
+  };
+  const planeOffset = (normal: Point3) => normal.x * first.center.x
+    + normal.y * first.center.y + normal.z * first.center.z + first.radius;
+  const signedDistance = (normal: Point3, point: Point3) => normal.x * point.x
+    + normal.y * point.y + normal.z * point.z - planeOffset(normal);
+  const normal = interior
+    ? (signedDistance(positive, interior) <= signedDistance(negative, interior) ? positive : negative)
+    : positive;
+  const offset = planeOffset(normal);
+  const contacts = spheres.map((sphere) => ({
+    x: sphere.center.x + normal.x * sphere.radius,
+    y: sphere.center.y + normal.y * sphere.radius,
+    z: sphere.center.z + normal.z * sphere.radius,
+  })) as [Point3, Point3, Point3];
+  return { normal, offset, contacts };
 }
 
 function getTubeSectionFrame(start: Point3, end: Point3): {

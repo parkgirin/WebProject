@@ -393,6 +393,27 @@ test("the front face frame extends the sphere into a symmetric jaw silhouette", 
   assert.equal(rig.faces.some((candidate) => candidate.id.startsWith("face-nose-jaw-edge-nose-")), false);
 });
 
+test("mask-disabled head frames keep complete primitives in representative depth order", () => {
+  const rig = createDefaultRig();
+  const host = { innerHTML: "" } as SVGSVGElement;
+  const viewState: EditorViewState = {
+    outlinesVisible: true, masksEnabled: false, selectedFaceId: null, selectedTarget: "joint",
+    inspectorTab: "selection", editBodyProportions: false, activeTool: "select",
+    paintColor: "#dca27b", paintPaletteId: null,
+  };
+
+  renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
+  const position = (id: string) => host.innerHTML.indexOf(`data-render-surface="${id}"`);
+  const fill = position("face:face-profile-fill");
+  const rearEdge = position("face:face-profile-fill-edge-2");
+  const frontEdge = position("face:face-profile-fill-edge-0");
+
+  assert.ok(rearEdge >= 0 && fill >= 0 && frontEdge >= 0);
+  assert.ok(rearEdge < fill, "the nearer face can paint over a rear frame edge without masks");
+  assert.ok(fill < frontEdge, "a nearer frame edge can still paint over the face without masks");
+  assert.doesNotMatch(host.innerHTML, /<mask\b/);
+});
+
 test("the head workspace exposes symmetric jaw and nose controls", () => {
   const state = new RigState(createDefaultRig());
   const element = {

@@ -5,7 +5,7 @@ import { createDefaultRig } from "../src/rig/default-rig.ts";
 import { renderSvgEditor } from "../src/editor/svg-editor.ts";
 import type { EditorViewState } from "../src/editor/types.ts";
 import { applyArmsDownPose } from "../src/presets/pose-presets.ts";
-import { getCameraFacingLimbSurface, getJointTubeSurface, getJointViewRadius, getJointWorldTransform, getProjectedCircleConnectionSurface, getProjectedTubeGeometry, PROJECTION_ORIGIN, projectPoint, projectSphereCircle } from "../src/rig/geometry.ts";
+import { getCameraFacingLimbSurface, getCommonSphereTangentPlane, getJointTubeSurface, getJointViewRadius, getJointWorldTransform, getProjectedCircleConnectionSurface, getProjectedTubeGeometry, PROJECTION_ORIGIN, projectPoint, projectSphereCircle } from "../src/rig/geometry.ts";
 import { RigState } from "../src/rig/rig-state.ts";
 import { applyAvatarProportionPreset } from "../src/presets/avatar-presets.ts";
 
@@ -198,6 +198,42 @@ test("projected circle connections follow the two common external tangents", () 
     assert.ok(Math.abs(startNormal.x * edge.x + startNormal.y * edge.y) < 1e-8);
     assert.ok(Math.abs(endNormal.x * edge.x + endNormal.y * edge.y) < 1e-8);
   }
+});
+
+test("frame faces use the outward common tangent plane of their three spheres", () => {
+  const spheres = [
+    { center: { x: 0, y: 0, z: 0 }, radius: 2 },
+    { center: { x: 8, y: 0, z: 0 }, radius: 3 },
+    { center: { x: 1, y: 7, z: 1 }, radius: 1.5 },
+  ] as const;
+  const interior = { x: 2, y: 2, z: -10 };
+  const plane = getCommonSphereTangentPlane([...spheres], interior)!;
+
+  assert.ok(plane);
+  const interiorDistance = plane.normal.x * interior.x + plane.normal.y * interior.y
+    + plane.normal.z * interior.z - plane.offset;
+  assert.ok(interiorDistance < 0);
+  plane.contacts.forEach((contact, index) => {
+    const sphere = spheres[index];
+    assert.ok(Math.abs(Math.hypot(
+      contact.x - sphere.center.x,
+      contact.y - sphere.center.y,
+      contact.z - sphere.center.z,
+    ) - sphere.radius) < 1e-8);
+    assert.ok(Math.abs(
+      plane.normal.x * contact.x + plane.normal.y * contact.y + plane.normal.z * contact.z - plane.offset,
+    ) < 1e-8);
+  });
+});
+
+test("frame faces do not invent a centre-plane fill when three spheres have no common tangent plane", () => {
+  const plane = getCommonSphereTangentPlane([
+    { center: { x: 0, y: 0, z: 0 }, radius: 10 },
+    { center: { x: 1, y: 0, z: 0 }, radius: 1 },
+    { center: { x: 0, y: 1, z: 0 }, radius: 1 },
+  ], { x: 0, y: 0, z: -10 });
+
+  assert.equal(plane, null);
 });
 
 test("equal projected radii retain the perpendicular capsule rule", () => {
