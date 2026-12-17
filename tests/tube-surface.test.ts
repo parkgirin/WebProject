@@ -5,7 +5,7 @@ import { createDefaultRig } from "../src/rig/default-rig.ts";
 import { renderSvgEditor } from "../src/editor/svg-editor.ts";
 import type { EditorViewState } from "../src/editor/types.ts";
 import { applyArmsDownPose } from "../src/presets/pose-presets.ts";
-import { getCameraFacingLimbSurface, getCommonSphereTangentPlane, getJointTubeSurface, getJointViewRadius, getJointWorldTransform, getProjectedCircleConnectionSurface, getProjectedTubeGeometry, PROJECTION_ORIGIN, projectPoint, projectSphereCircle } from "../src/rig/geometry.ts";
+import { getCameraFacingLimbSurface, getCommonSphereTangentPlane, getCommonSphereTangentPlanes, getJointTubeSurface, getJointViewRadius, getJointWorldTransform, getProjectedCircleConnectionSurface, getProjectedTubeGeometry, PROJECTION_ORIGIN, projectPoint, projectSphereCircle } from "../src/rig/geometry.ts";
 import { RigState } from "../src/rig/rig-state.ts";
 import { applyAvatarProportionPreset } from "../src/presets/avatar-presets.ts";
 
@@ -226,6 +226,36 @@ test("frame faces use the outward common tangent plane of their three spheres", 
   });
 });
 
+test("a frame face derives two stable non-parallel tangent surfaces from unequal spheres", () => {
+  const spheres = [
+    { center: { x: 0, y: 0, z: 0 }, radius: 2 },
+    { center: { x: 8, y: 0, z: 0 }, radius: 3 },
+    { center: { x: 1, y: 7, z: 1 }, radius: 1.5 },
+  ] as const;
+  const planes = getCommonSphereTangentPlanes([...spheres]);
+
+  assert.equal(planes.length, 2);
+  assert.ok(Math.abs(
+    planes[0].normal.x * planes[1].normal.x
+      + planes[0].normal.y * planes[1].normal.y
+      + planes[0].normal.z * planes[1].normal.z
+    + 1,
+  ) > 1e-4, "unequal sphere surfaces are not forced into parallel opposite planes");
+  for (const plane of planes) {
+    plane.contacts.forEach((contact, index) => {
+      const sphere = spheres[index];
+      assert.ok(Math.abs(Math.hypot(
+        contact.x - sphere.center.x,
+        contact.y - sphere.center.y,
+        contact.z - sphere.center.z,
+      ) - sphere.radius) < 1e-8);
+      assert.ok(Math.abs(
+        plane.normal.x * contact.x + plane.normal.y * contact.y + plane.normal.z * contact.z - plane.offset,
+      ) < 1e-8);
+    });
+  }
+});
+
 test("frame faces do not invent a centre-plane fill when three spheres have no common tangent plane", () => {
   const plane = getCommonSphereTangentPlane([
     { center: { x: 0, y: 0, z: 0 }, radius: 10 },
@@ -234,6 +264,17 @@ test("frame faces do not invent a centre-plane fill when three spheres have no c
   ], { x: 0, y: 0, z: -10 });
 
   assert.equal(plane, null);
+});
+
+test("a tangent-frame boundary case emits no zero-area triangle", () => {
+  const radius = 1 + 1 / Math.sqrt(2);
+  const planes = getCommonSphereTangentPlanes([
+    { center: { x: 0, y: 0, z: 0 }, radius: 1 },
+    { center: { x: 1, y: 0, z: 0 }, radius },
+    { center: { x: 0, y: 1, z: 0 }, radius },
+  ]);
+
+  assert.equal(planes.length, 0);
 });
 
 test("equal projected radii retain the perpendicular capsule rule", () => {

@@ -1,5 +1,5 @@
 import type { ArtCompositeMode, ArtShape, ArtShapeVertex, Face, Rig } from "../rig/types.ts";
-import { getArtShapeVertexPoint, getAxisPoint, getAxisWorldAngle, getCameraBasis, getCameraFacingFaceSurface, getCameraZ, getCommonSphereTangentPlane, getFacePoints, getJointParentWorldTransform, getJointViewRadius, getJointWorldTransform, getPeerGroupPivot, getProjectedCircleConnectionSurface, getProjectedTubeGeometry, getProjectionScale, projectPoint, projectSphereCircle, type Point, type Point3, type ProjectedCircle, type ProjectedTubeGeometry } from "../rig/geometry.ts";
+import { getArtShapeVertexPoint, getAxisPoint, getAxisWorldAngle, getCameraBasis, getCameraFacingFaceSurface, getCameraZ, getCommonSphereTangentPlanes, getFacePoints, getJointParentWorldTransform, getJointViewRadius, getJointWorldTransform, getPeerGroupPivot, getProjectedCircleConnectionSurface, getProjectedTubeGeometry, getProjectionScale, projectPoint, projectSphereCircle, type Point, type Point3, type ProjectedCircle, type ProjectedTubeGeometry } from "../rig/geometry.ts";
 import { boundsOf, boundsOverlap, polygonDepthAt, renderPrimitiveOf, sphereDepthAt, surfaceDepthRange, tubeCapDepthAt, tubeCoordinatesAt, tubeDepthAt, vectorGraphicElementOf, type CapsuleSurfaceSet, type PolygonRenderSurface, type RenderSurface, type SphereRenderSurface, type TubeRenderSurface } from "../rig/surface-geometry.ts";
 import type { EditorSelection, EditorViewState } from "./types.ts";
 import { createLegacySphericalHeadRenderRig } from "../rig/head-silhouette.ts";
@@ -646,21 +646,12 @@ export function renderSvgEditor(
     return value;
   };
   const frameJointIds = [...new Set(faceDefinitions.flatMap((face) => face.frameTriangle?.jointIds ?? []))];
-  const frameMeshCenter = frameJointIds.length
-    ? frameJointIds.map(frameVertex).filter((vertex): vertex is NonNullable<typeof vertex> => Boolean(vertex))
-      .reduce((sum, vertex, _index, vertices) => ({
-        x: sum.x + vertex.world.x / vertices.length,
-        y: sum.y + vertex.world.y / vertices.length,
-        z: sum.z + vertex.world.z / vertices.length,
-      }), { x: 0, y: 0, z: 0 })
-    : null;
-  const frameTriangleSurface = (
+  const frameTriangleSurfaces = (
     jointIds: [string, string, string],
     edgeFaceIds?: [string | undefined, string | undefined, string | undefined],
-    interiorJointId?: string,
   ) => {
     const vertices = jointIds.map(frameVertex);
-    if (vertices.some((vertex) => !vertex)) return null;
+    if (vertices.some((vertex) => !vertex)) return [];
     const [first, second, third] = vertices as [NonNullable<typeof vertices[0]>, NonNullable<typeof vertices[0]>, NonNullable<typeof vertices[0]>];
     const frameEdges = [[0, 1], [1, 2], [2, 0]].map(([start, end], index) => {
       const matchesPair = (candidate: Face) => {
@@ -672,27 +663,35 @@ export function renderSvgEditor(
         ? faceDefinitions.find((candidate) => candidate.id === edgeFaceIds[index] && matchesPair(candidate))
         : faceDefinitions.find(matchesPair);
     });
-    if (!frameEdges.every(Boolean)) return null;
+    if (!frameEdges.every(Boolean)) return [];
     const firstRadius = bodyRadiusOf(jointIds[0]);
     const secondRadius = bodyRadiusOf(jointIds[1]);
     const thirdRadius = bodyRadiusOf(jointIds[2]);
-    const interior = interiorJointId ? frameVertex(interiorJointId)?.world : frameMeshCenter;
-    const tangentPlane = getCommonSphereTangentPlane([
+    const tangentPlanes = getCommonSphereTangentPlanes([
       { center: first.world, radius: firstRadius },
       { center: second.world, radius: secondRadius },
       { center: third.world, radius: thirdRadius },
-    ], interior);
-    if (!tangentPlane) return null;
-    const { normal } = tangentPlane;
-    const cameraFacing = normal.x * getCameraBasis(rig).forward.x + normal.y * getCameraBasis(rig).forward.y + normal.z * getCameraBasis(rig).forward.z;
-    if (cameraFacing <= 1e-7) return null;
-    const surfaceVertices = tangentPlane.contacts.map((world) => {
-      return { point: project(world, world.z), depth: getCameraZ(rig, world, world.z) };
+    ]);
+    return tangentPlanes.map((tangentPlane, index) => {
+      const surfaceVertices = tangentPlane.contacts.map((world) => ({
+        point: project(world, world.z), depth: getCameraZ(rig, world, world.z),
+      }));
+      return {
+        side: tangentPlanes.length === 1 ? "single" as const : index === 0 ? "positive" as const : "negative" as const,
+        points: surfaceVertices.map((vertex) => vertex.point),
+        depths: surfaceVertices.map((vertex) => vertex.depth),
+      };
     });
-    return { points: surfaceVertices.map((vertex) => vertex.point), depths: surfaceVertices.map((vertex) => vertex.depth) };
   };
-  const visibleFaces: Array<{ face: Face; points: Point[]; depths?: number[] }> = faceDefinitions.flatMap(
-    (face): Array<{ face: Face; points: Point[]; depths?: number[] }> => {
+  type VisibleFace = {
+    face: Face;
+    surfaceId: string;
+    points: Point[];
+    depths?: number[];
+    frameSurfaceSide?: "positive" | "negative" | "single";
+  };
+  const visibleFaces: VisibleFace[] = faceDefinitions.flatMap(
+    (face): VisibleFace[] => {
     // A sphere tangent is a stroke-only structural boundary. Its geometry is
     // emitted after the actual art sphere is registered, never as a tube.
     if (face.sphereTangent) return [];
@@ -703,24 +702,25 @@ export function renderSvgEditor(
       );
       if (!geometry) return [];
       tubeGeometries.set(face.id, geometry);
-      return [{ face, points: geometry.side }];
+      return [{ face, surfaceId: `face:${face.id}`, points: geometry.side }];
     }
     if (face.frameTriangle) {
-      const surface = frameTriangleSurface(
+      const surfaces = frameTriangleSurfaces(
         face.frameTriangle.jointIds,
         face.frameTriangle.edgeFaceIds,
-        face.frameTriangle.interiorJointId,
       );
-      if (!surface) return [];
-      return [{
+      return surfaces.map((surface) => ({
         face,
+        surfaceId: `face:${face.id}:${surface.side}`,
         points: surface.points,
         depths: surface.depths,
-      }];
+        frameSurfaceSide: surface.side,
+      }));
     }
     const surface = getCameraFacingFaceSurface(rig, face);
     return [{
       face,
+      surfaceId: `face:${face.id}`,
       points: surface.map((point) => project(point, point.z)),
       depths: surface.map((point) => getCameraZ(rig, point, point.z)),
     }];
@@ -1196,7 +1196,7 @@ export function renderSvgEditor(
       bounds: boundsOf(facePoints), jointIds: [], groupId: shape.groupId, order: shape.layerOrder,
     });
   }
-  for (const { face, points, depths } of visibleFaces) {
+  for (const { face, surfaceId, points, depths } of visibleFaces) {
     if (face.cameraFacingLimb || points.length < 3) continue;
     const jointIds = face.frameTriangle?.jointIds ?? [...new Set(face.vertices.map((vertex) => vertex.jointId))];
     const depth = depths?.length
@@ -1204,9 +1204,9 @@ export function renderSvgEditor(
       : jointIds.reduce((sum, jointId) => sum + renderedDepthOf(jointId), 0) / Math.max(1, jointIds.length);
     registerPolygonSurface({
       kind: "polygon",
-      id: `face:${face.id}`,
+      id: surfaceId,
       points,
-      patches: [{ id: `face:${face.id}:patch`, points, depth, ...(depths ? { depths } : {}) }],
+      patches: [{ id: `${surfaceId}:patch`, points, depth, ...(depths ? { depths } : {}) }],
       bounds: boundsOf(points),
       jointIds,
       groupId: face.groupId,
@@ -3003,7 +3003,7 @@ export function renderSvgEditor(
     </mask>`);
   }
 
-  const faceItems = visibleFaces.map(({ face, points }) => {
+  const faceItems = visibleFaces.map(({ face, surfaceId, frameSurfaceSide, points }) => {
     const parentChildCapsule = rig.peerGroups.find((group) => group.relationship === "parent-child"
       && group.virtualCapsule && group.interactionMode !== "joints"
       && group.virtualCapsuleDisplay === "joints" && group.sourceFaceId === face.id);
@@ -3012,8 +3012,8 @@ export function renderSvgEditor(
     // emitter never has a separate tube-vs-polygon SVG rule.
     const surface = face.cameraFacingLimb
       ? registeredCapsuleSurfaceSets.get(`face:${face.id}`)?.tube
-        ?? requireRegisteredSurface(`face:${face.id}`)
-      : requireRegisteredSurface(`face:${face.id}`);
+        ?? requireRegisteredSurface(surfaceId)
+      : requireRegisteredSurface(surfaceId);
     const hasConnectedTubeOutline = surface.kind === "tube" && connectedTubeOutlinePaths.has(surface.id);
     const outlinePath = face.frameTriangle ? "" : surface.kind === "tube"
       ? hasConnectedTubeOutline
@@ -3035,7 +3035,7 @@ export function renderSvgEditor(
     const polygonMask = polygonTubeOcclusionMaskIds.get(face.id);
     const fill = resolveColor(rig, face.color, face.paletteId);
     const fillClass = `body-face${viewState.selectedTarget === "face" && face.id === viewState.selectedFaceId ? " is-selected" : ""}`;
-    const fillAttributes = ` data-face-id="${escapeXml(face.id)}"${parentChildCapsule ? ` data-peer-capsule data-peer-group-id="${escapeXml(parentChildCapsule.id)}"` : ""}`;
+    const fillAttributes = ` data-face-id="${escapeXml(face.id)}"${frameSurfaceSide ? ` data-frame-surface-side="${frameSurfaceSide}"` : ""}${parentChildCapsule ? ` data-peer-capsule data-peer-group-id="${escapeXml(parentChildCapsule.id)}"` : ""}`;
     const tubeMarkup = `<g${tubeOcclusionMaskIds.has(face.id) ? ` mask="url(#${tubeOcclusionMaskIds.get(face.id)})"` : ""}>
       ${emitRegisteredSurface(surface, {
         fill, fillClass, fillAttributes,
@@ -3048,7 +3048,8 @@ export function renderSvgEditor(
       ${emitRegisteredSurface(surface, { fill, fillClass, fillAttributes, outline: false, tubeParts: "caps" })}
     </g>`;
     return {
-      id: `face:${face.id}`,
+      id: surfaceId,
+      sourceFaceId: face.id,
       groupId: face.groupId,
       order: getFaceOrder(rig, face),
       markup: `<g class="body-face-item" data-render-surface="${escapeXml(surface.id)}" data-render-primitive="${renderPrimitiveOf(surface)}" data-vector-path="${vectorPathKind(surface)}"${surfaceOcclusionMaskIds.has(face.id) ? ` mask="url(#${surfaceOcclusionMaskIds.get(face.id)})"` : ""}>
@@ -3527,7 +3528,7 @@ export function renderSvgEditor(
         : {}),
     };
   }), ...faceItems.map((item) => {
-    const face = rig.faces.find((candidate) => `face:${candidate.id}` === item.id)!;
+    const face = rig.faces.find((candidate) => candidate.id === item.sourceFaceId)!;
     const jointIds = face.cameraFacingLimb
       ? [face.cameraFacingLimb.startJointId, face.cameraFacingLimb.endJointId]
       : face.frameTriangle?.jointIds ?? [...new Set(face.vertices.map((vertex) => vertex.jointId))];
@@ -3535,7 +3536,7 @@ export function renderSvgEditor(
     // follow that plane's interpolated depth, not the three sphere centres;
     // otherwise a valid cheek triangle is painted behind the skull and looks
     // like a missing face.
-    const surface = requireRegisteredSurface(`face:${face.id}`);
+    const surface = requireRegisteredSurface(item.id);
     const frameDepth = face.frameTriangle && surface.kind === "polygon" && surface.patches.length
       ? surface.patches.reduce((sum, patch) => sum + patch.depth, 0) / surface.patches.length
       : undefined;

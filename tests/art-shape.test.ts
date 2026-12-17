@@ -404,14 +404,33 @@ test("mask-disabled head frames keep complete primitives in representative depth
 
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
   const position = (id: string) => host.innerHTML.indexOf(`data-render-surface="${id}"`);
-  const fill = position("face:face-profile-fill");
+  const positiveFill = position("face:face-profile-fill:positive");
+  const negativeFill = position("face:face-profile-fill:negative");
   const rearEdge = position("face:face-profile-fill-edge-2");
   const frontEdge = position("face:face-profile-fill-edge-0");
 
-  assert.ok(rearEdge >= 0 && fill >= 0 && frontEdge >= 0);
-  assert.ok(rearEdge < fill, "the nearer face can paint over a rear frame edge without masks");
-  assert.ok(fill < frontEdge, "a nearer frame edge can still paint over the face without masks");
+  assert.ok(rearEdge >= 0 && positiveFill >= 0 && negativeFill >= 0 && frontEdge >= 0);
+  assert.ok(rearEdge < positiveFill && rearEdge < negativeFill,
+    "the two face surfaces can paint over a rear frame edge without masks");
+  assert.ok(positiveFill < frontEdge && negativeFill < frontEdge,
+    "a nearer frame edge can still paint over both face surfaces without masks");
   assert.doesNotMatch(host.innerHTML, /<mask\b/);
+});
+
+test("one authored nose frame keeps both derived tangent surfaces through opposite views", () => {
+  const rig = createDefaultRig();
+  assert.equal(rig.faces.filter((face) => face.id === "face-profile-fill").length, 1);
+  for (const angle of [-51, 51]) {
+    rig.worldRotation = { x: 0, y: angle, z: 0 };
+    const host = { innerHTML: "" } as SVGSVGElement;
+    renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, {
+      outlinesVisible: true, masksEnabled: false, selectedFaceId: null, selectedTarget: "joint",
+      inspectorTab: "selection", editBodyProportions: false, activeTool: "select",
+      paintColor: "#dca27b", paintPaletteId: null,
+    });
+    assert.match(host.innerHTML, /data-render-surface="face:face-profile-fill:positive"/);
+    assert.match(host.innerHTML, /data-render-surface="face:face-profile-fill:negative"/);
+  }
 });
 
 test("the head workspace exposes symmetric jaw and nose controls", () => {

@@ -85,6 +85,24 @@ export function getCommonSphereTangentPlane(
   spheres: [Sphere3, Sphere3, Sphere3],
   interior?: Point3 | null,
 ): CommonSphereTangentPlane | null {
+  const planes = getCommonSphereTangentPlanes(spheres);
+  if (!planes.length) return null;
+  if (!interior || planes.length === 1) return planes[0];
+  const signedDistance = (plane: CommonSphereTangentPlane, point: Point3) => plane.normal.x * point.x
+    + plane.normal.y * point.y + plane.normal.z * point.z - plane.offset;
+  return planes.reduce((selected, candidate) =>
+    signedDistance(candidate, interior) < signedDistance(selected, interior) ? candidate : selected);
+}
+
+/**
+ * Return both model-space external tangent planes of three spheres in stable
+ * authored-winding order. A plane whose three contact points cannot form a
+ * triangle is omitted, so degenerate and invalid triples return none. Camera
+ * orientation never participates in this result.
+ */
+export function getCommonSphereTangentPlanes(
+  spheres: [Sphere3, Sphere3, Sphere3],
+): CommonSphereTangentPlane[] {
   const [first, second, third] = spheres;
   const firstEdge = {
     x: second.center.x - first.center.x,
@@ -98,13 +116,13 @@ export function getCommonSphereTangentPlane(
   };
   const perpendicular = crossVector3(firstEdge, secondEdge);
   const perpendicularLength = Math.hypot(perpendicular.x, perpendicular.y, perpendicular.z);
-  if (perpendicularLength <= 1e-8) return null;
+  if (perpendicularLength <= 1e-8) return [];
 
   const firstSquared = firstEdge.x ** 2 + firstEdge.y ** 2 + firstEdge.z ** 2;
   const secondSquared = secondEdge.x ** 2 + secondEdge.y ** 2 + secondEdge.z ** 2;
   const edgeDot = firstEdge.x * secondEdge.x + firstEdge.y * secondEdge.y + firstEdge.z * secondEdge.z;
   const gramDeterminant = firstSquared * secondSquared - edgeDot ** 2;
-  if (gramDeterminant <= 1e-8) return null;
+  if (gramDeterminant <= 1e-8) return [];
 
   const firstDifference = first.radius - second.radius;
   const secondDifference = first.radius - third.radius;
@@ -116,9 +134,10 @@ export function getCommonSphereTangentPlane(
     z: firstEdge.z * firstCoefficient + secondEdge.z * secondCoefficient,
   };
   const inPlaneSquared = inPlaneNormal.x ** 2 + inPlaneNormal.y ** 2 + inPlaneNormal.z ** 2;
-  if (inPlaneSquared > 1 + 1e-8) return null;
+  if (inPlaneSquared > 1 + 1e-8) return [];
 
-  const remainingLength = Math.sqrt(Math.max(0, 1 - inPlaneSquared));
+  const remainingSquared = Math.max(0, 1 - inPlaneSquared);
+  const remainingLength = Math.sqrt(remainingSquared);
   const perpendicularUnit = {
     x: perpendicular.x / perpendicularLength,
     y: perpendicular.y / perpendicularLength,
@@ -136,18 +155,40 @@ export function getCommonSphereTangentPlane(
   };
   const planeOffset = (normal: Point3) => normal.x * first.center.x
     + normal.y * first.center.y + normal.z * first.center.z + first.radius;
-  const signedDistance = (normal: Point3, point: Point3) => normal.x * point.x
-    + normal.y * point.y + normal.z * point.z - planeOffset(normal);
-  const normal = interior
-    ? (signedDistance(positive, interior) <= signedDistance(negative, interior) ? positive : negative)
-    : positive;
-  const offset = planeOffset(normal);
-  const contacts = spheres.map((sphere) => ({
-    x: sphere.center.x + normal.x * sphere.radius,
-    y: sphere.center.y + normal.y * sphere.radius,
-    z: sphere.center.z + normal.z * sphere.radius,
-  })) as [Point3, Point3, Point3];
-  return { normal, offset, contacts };
+  const plane = (normal: Point3): CommonSphereTangentPlane => ({
+    normal,
+    offset: planeOffset(normal),
+    contacts: spheres.map((sphere) => ({
+      x: sphere.center.x + normal.x * sphere.radius,
+      y: sphere.center.y + normal.y * sphere.radius,
+      z: sphere.center.z + normal.z * sphere.radius,
+    })) as [Point3, Point3, Point3],
+  });
+  const formsTriangle = ({ contacts }: CommonSphereTangentPlane) => {
+    const firstContactEdge = {
+      x: contacts[1].x - contacts[0].x,
+      y: contacts[1].y - contacts[0].y,
+      z: contacts[1].z - contacts[0].z,
+    };
+    const secondContactEdge = {
+      x: contacts[2].x - contacts[0].x,
+      y: contacts[2].y - contacts[0].y,
+      z: contacts[2].z - contacts[0].z,
+    };
+    const areaVector = crossVector3(firstContactEdge, secondContactEdge);
+    const areaVectorLength = Math.hypot(areaVector.x, areaVector.y, areaVector.z);
+    const edgeScaleSquared = Math.max(
+      firstContactEdge.x ** 2 + firstContactEdge.y ** 2 + firstContactEdge.z ** 2,
+      secondContactEdge.x ** 2 + secondContactEdge.y ** 2 + secondContactEdge.z ** 2,
+    );
+    return Number.isFinite(areaVectorLength)
+      && edgeScaleSquared > 1e-12
+      && areaVectorLength > edgeScaleSquared * 1e-8;
+  };
+  const candidates = remainingSquared <= 1e-8
+    ? [plane(inPlaneNormal)]
+    : [plane(positive), plane(negative)];
+  return candidates.filter(formsTriangle);
 }
 
 function getTubeSectionFrame(start: Point3, end: Point3): {
