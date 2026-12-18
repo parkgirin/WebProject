@@ -2,6 +2,8 @@ import type { RigState } from "../rig/rig-state.ts";
 import { getAxisWorldAngle, getJointWorldTransform } from "../rig/geometry.ts";
 import {
   DEFAULT_FACE_FRONT_POINTS,
+  DEFAULT_FACE_CHEEKBONE_CENTER,
+  DEFAULT_FACE_CHEEKBONE_RADIUS,
   DEFAULT_FACE_PROFILE_POINTS,
   DEFAULT_FACE_SKULL_JAW_ATTACH_DEPTH,
   DEFAULT_FACE_SKULL_JAW_ATTACH_HEIGHT,
@@ -24,6 +26,7 @@ export function renderInspector(
   setSelection: (selection: EditorSelection) => void,
   viewState: EditorViewState,
   setViewState: (next: Partial<EditorViewState>) => void,
+  livePreview?: { start: () => void; end: () => void },
 ): void {
   const compactInspector = typeof window !== "undefined"
     && window.matchMedia?.(COMPACT_WORKSPACE_MEDIA).matches === true;
@@ -401,6 +404,8 @@ export function renderInspector(
   const head = state.rig.joints.find((candidate) => candidate.id === "head");
   const leftJaw = state.rig.joints.find((candidate) => candidate.id === "face-front-left-jaw");
   const rightJaw = state.rig.joints.find((candidate) => candidate.id === "face-front-right-jaw");
+  const leftCheek = state.rig.joints.find((candidate) => candidate.id === "face-front-left-cheek");
+  const rightCheek = state.rig.joints.find((candidate) => candidate.id === "face-front-right-cheek");
   const chin = state.rig.joints.find((candidate) => candidate.id === "face-front-chin");
   const leftSkullAttach = state.rig.joints.find((candidate) => candidate.id === "face-front-left-skull-attach");
   const rightSkullAttach = state.rig.joints.find((candidate) => candidate.id === "face-front-right-skull-attach");
@@ -430,11 +435,17 @@ export function renderInspector(
   const defaultNasalRoot = DEFAULT_FACE_PROFILE_POINTS.find((point) => point.id === "nasal-root")!;
   const defaultNoseTip = DEFAULT_FACE_PROFILE_POINTS.find((point) => point.id === "nose-tip")!;
   const skullLocalY = (value: number) => headCenterOffsetY - faceFrameY + value * headScale;
-  const headEditorMarkup = head && leftJaw && rightJaw && chin && nasalRoot && noseTip && leftSkullAttach && rightSkullAttach ? `
+  const headEditorMarkup = head && leftJaw && rightJaw && leftCheek && rightCheek
+    && chin && nasalRoot && noseTip && leftSkullAttach && rightSkullAttach ? `
     <section class="property-group head-workspace-properties" data-head-workspace>
-      <div class="section-heading"><h2>두상 프레임</h2><span>하관 · 코</span></div>
-      <p class="hint">머리 기준 좌표로 하관과 코 프레임을 조절합니다. 좌우 턱선은 항상 대칭으로 이동합니다. 두개골 접속 값은 구 안쪽의 접촉 방향만 정하며, 접속 구와 튜브는 두개골·턱 구에 항상 접하도록 자동 배치됩니다.</p>
+      <div class="section-heading"><h2>두상 프레임</h2><span>광대 · 하관 · 코</span></div>
+      <p class="hint">머리 기준 좌표로 광대·하관·코 프레임을 조절합니다. 좌우 광대와 턱선은 항상 대칭으로 이동합니다. 두개골 접속 구와 턱선 튜브는 정면 외곽을 만들며, 광대는 정면과 측면 사이의 면 굴곡을 조절합니다.</p>
       <button type="button" data-reset-face-frame>두개골 맞춤 초기화</button>
+      <h3>광대</h3>
+      ${renderCenteredHeadRange("광대 폭", "head-cheek-width", 8, 45, (Math.abs(leftCheek.x) + Math.abs(rightCheek.x)) / 2, DEFAULT_FACE_CHEEKBONE_CENTER.x * headScale)}
+      ${renderCenteredHeadRange("광대 높이", "head-cheek-height", 5, 50, (leftCheek.y + rightCheek.y) / 2, skullLocalY(DEFAULT_FACE_CHEEKBONE_CENTER.y))}
+      ${renderCenteredHeadRange("광대 전방", "head-cheek-depth", 0, 55, ((leftCheek.z + rightCheek.z) / 2) - head.z, DEFAULT_FACE_CHEEKBONE_CENTER.z * headScale)}
+      ${renderCenteredHeadRange("광대 크기", "head-cheek-radius", 3, 20, (leftCheek.radius + rightCheek.radius) / 2, DEFAULT_FACE_CHEEKBONE_RADIUS * headScale)}
       <h3>하관</h3>
       ${renderCenteredHeadRange("턱 폭", "head-jaw-width", 12, 42, (Math.abs(leftJaw.x) + Math.abs(rightJaw.x)) / 2, Math.abs(defaultJaw.x) * headScale)}
       ${renderCenteredHeadRange("턱선 높이", "head-jaw-height", 25, 68, (leftJaw.y + rightJaw.y) / 2, skullLocalY(defaultJaw.y))}
@@ -894,46 +905,73 @@ export function renderInspector(
   bindLiveRange(element, state, "#joint-radius", "#joint-radius-number", (value) => {
     if (joint) state.setJointRadius(joint.id, value);
   }, false);
-  bindCenteredHeadRange(element, state, "#head-jaw-width", "#head-jaw-width-number", (value) => {
+  const bindHeadRange = (rangeSelector: string, numberSelector: string, update: (value: number) => void) => {
+    bindCenteredHeadRange(element, state, rangeSelector, numberSelector, update, livePreview);
+  };
+  bindHeadRange("#head-jaw-width", "#head-jaw-width-number", (value) => {
     state.setFaceFrameJointPositions({
       "face-front-left-jaw": { x: -value },
       "face-front-right-jaw": { x: value },
     });
   });
-  bindCenteredHeadRange(element, state, "#head-jaw-height", "#head-jaw-height-number", (value) => {
+  bindHeadRange("#head-cheek-width", "#head-cheek-width-number", (value) => {
+    state.setFaceFrameJointPositions({
+      "face-front-left-cheek": { x: -value },
+      "face-front-right-cheek": { x: value },
+    });
+  });
+  bindHeadRange("#head-cheek-height", "#head-cheek-height-number", (value) => {
+    state.setFaceFrameJointPositions({
+      "face-front-left-cheek": { y: value },
+      "face-front-right-cheek": { y: value },
+    });
+  });
+  bindHeadRange("#head-cheek-depth", "#head-cheek-depth-number", (value) => {
+    state.setFaceFrameJointPositions({
+      "face-front-left-cheek": { headZ: value },
+      "face-front-right-cheek": { headZ: value },
+    });
+  });
+  bindHeadRange("#head-cheek-radius", "#head-cheek-radius-number", (value) => {
+    state.setFaceFrameJointPositions({
+      "face-front-left-cheek": { radius: value },
+      "face-front-right-cheek": { radius: value },
+    });
+  });
+  bindHeadRange("#head-jaw-height", "#head-jaw-height-number", (value) => {
     state.setFaceFrameJointPositions({
       "face-front-left-jaw": { y: value },
       "face-front-right-jaw": { y: value },
     });
   });
-  bindCenteredHeadRange(element, state, "#head-chin-depth", "#head-chin-depth-number", (value) => {
+  bindHeadRange("#head-chin-depth", "#head-chin-depth-number", (value) => {
     state.setFaceFrameJointPositions({ "face-front-chin": { headZ: value } });
   });
-  bindCenteredHeadRange(element, state, "#head-skull-attach-width", "#head-skull-attach-width-number", (value) => {
+  bindHeadRange("#head-skull-attach-width", "#head-skull-attach-width-number", (value) => {
     state.setFaceFrameJointPositions({
       "face-front-left-skull-attach": { x: -value },
       "face-front-right-skull-attach": { x: value },
     });
   });
-  bindCenteredHeadRange(element, state, "#head-skull-attach-height", "#head-skull-attach-height-number", (value) => {
+  bindHeadRange("#head-skull-attach-height", "#head-skull-attach-height-number", (value) => {
     state.setFaceFrameJointPositions({
       "face-front-left-skull-attach": { y: value },
       "face-front-right-skull-attach": { y: value },
     });
   });
-  bindCenteredHeadRange(element, state, "#head-skull-attach-depth", "#head-skull-attach-depth-number", (value) => {
+  bindHeadRange("#head-skull-attach-depth", "#head-skull-attach-depth-number", (value) => {
     state.setFaceFrameJointPositions({
       "face-front-left-skull-attach": { headZ: value },
       "face-front-right-skull-attach": { headZ: value },
     });
   });
-  bindCenteredHeadRange(element, state, "#head-nasal-root-height", "#head-nasal-root-height-number", (value) => {
+  bindHeadRange("#head-nasal-root-height", "#head-nasal-root-height-number", (value) => {
     state.setFaceFrameJointPositions({ "face-profile-nasal-root": { y: value } });
   });
-  bindCenteredHeadRange(element, state, "#head-nose-height", "#head-nose-height-number", (value) => {
+  bindHeadRange("#head-nose-height", "#head-nose-height-number", (value) => {
     state.setFaceFrameJointPositions({ "face-profile-nose-tip": { y: value } });
   });
-  bindCenteredHeadRange(element, state, "#head-nose-depth", "#head-nose-depth-number", (value) => {
+  bindHeadRange("#head-nose-depth", "#head-nose-depth-number", (value) => {
     state.setFaceFrameJointPositions({ "face-profile-nose-tip": { headZ: value } });
   });
   element.querySelector<HTMLButtonElement>("[data-reset-face-frame]")?.addEventListener("click", () => {
@@ -1487,6 +1525,7 @@ function bindCenteredHeadRange(
   rangeSelector: string,
   numberSelector: string,
   update: (value: number) => void,
+  livePreview?: { start: () => void; end: () => void },
 ): void {
   const range = element.querySelector<HTMLInputElement>(rangeSelector);
   const number = element.querySelector<HTMLInputElement>(numberSelector);
@@ -1498,15 +1537,22 @@ function bindCenteredHeadRange(
 
   const applyRange = (live: boolean) => {
     const value = Math.round(centeredSliderToRange(range.valueAsNumber, min, max, centre));
+    const wasLive = element.dataset.liveRangeEditing === "true";
     if (live) {
-      if (element.dataset.liveRangeEditing !== "true") state.beginHistoryTransaction();
+      if (!wasLive) {
+        state.beginHistoryTransaction();
+        livePreview?.start();
+      }
       element.dataset.liveRangeEditing = "true";
     } else {
       delete element.dataset.liveRangeEditing;
     }
     if (number) number.value = String(value);
     update(value);
-    if (!live) state.endHistoryTransaction();
+    if (!live) {
+      state.endHistoryTransaction();
+      if (wasLive) livePreview?.end();
+    }
   };
 
   range.addEventListener("input", () => applyRange(true));

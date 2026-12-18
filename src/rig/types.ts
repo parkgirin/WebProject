@@ -239,7 +239,6 @@ export interface Face {
     /** Existing edge faces in the same cyclic order, if the triangle shares them. */
     edgeFaceIds?: [string | undefined, string | undefined, string | undefined];
     /** A point inside the framed volume used to select the exterior tangent plane. */
-    interiorJointId?: string;
   };
   rotationTarget: FaceRotationTarget;
   color?: string;

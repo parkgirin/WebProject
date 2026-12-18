@@ -11,6 +11,7 @@ import {
   type RigLimits,
 } from "./types.ts";
 import {
+  createDefaultFaceCheekJoints,
   createDefaultFaceFrontJoints,
   createDefaultFaceProfileJoints,
   createDefaultFaceSkullJawAttachJoints,
@@ -2284,10 +2285,10 @@ export class RigState {
   /**
    * Adjust face-frame children in head-local coordinates. This is intentionally
    * narrower than the generic world-position editor: the head workspace needs
-   * symmetric, pose-stable controls for its jaw and nasal landmarks.
+   * symmetric, pose-stable controls for its cheek, jaw, and nasal landmarks.
    */
   public setFaceFrameJointPositions(
-    positions: Record<string, Partial<{ x: number; y: number; headZ: number }>>,
+    positions: Record<string, Partial<{ x: number; y: number; headZ: number; radius: number }>>,
   ): void {
     const head = this.rig.joints.find((joint) => joint.id === "head");
     const frame = this.rig.joints.find((joint) => joint.id === "face-frame");
@@ -2324,6 +2325,10 @@ export class RigState {
         joint.z = head.z + position.headZ;
         joint.baseZ = joint.z;
         joint.baseOffset = { ...(joint.baseOffset ?? { x: joint.x, y: joint.y, z: 0 }), z: joint.z - frame.z };
+        changed = true;
+      }
+      if (position.radius !== undefined && Number.isFinite(position.radius) && position.radius > 0) {
+        joint.radius = position.radius;
         changed = true;
       }
     }
@@ -2460,6 +2465,7 @@ export class RigState {
     const defaults = [
       ...createDefaultFaceProfileJoints(head.z),
       ...createDefaultFaceFrontJoints(head.z),
+      ...createDefaultFaceCheekJoints(head.z),
       ...createDefaultFaceSkullJawAttachJoints(head.z),
     ];
     let changed = false;

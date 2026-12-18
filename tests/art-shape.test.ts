@@ -9,6 +9,8 @@ import {
   createLegacySphericalHeadRenderRig,
   DEFAULT_FACE_FRAME_FORWARD_OFFSET,
   DEFAULT_FACE_FRAME_RADIUS,
+  DEFAULT_FACE_CHEEKBONE_CENTER,
+  DEFAULT_FACE_CHEEKBONE_RADIUS,
   DEFAULT_FACE_CHIN_CENTER,
   DEFAULT_FACE_FRONT_CHIN_RADIUS,
   DEFAULT_FACE_JAW_HINGE_RADIUS,
@@ -265,7 +267,7 @@ test("the front face frame extends the sphere into a symmetric jaw silhouette", 
   const frontJoints = rig.joints.filter((joint) => joint.id.startsWith("face-front-"));
 
 
-  assert.equal(frontJoints.length, 5);
+  assert.equal(frontJoints.length, 7);
   assert.equal(rig.joints.some((joint) => joint.id.startsWith("face-front-")
     && joint.id.includes("hinge")), false);
   assert.equal(DEFAULT_FACE_CHIN_CENTER.z, 40);
@@ -274,13 +276,24 @@ test("the front face frame extends the sphere into a symmetric jaw silhouette", 
   assert.deepEqual(profileFill.frameTriangle?.jointIds, [
     "face-profile-nasal-root", "face-profile-nose-tip", "face-front-chin",
   ]);
-  const profileJawFill = rig.faces.find((face) => face.id === "face-profile-jaw-fill")!;
-  assert.deepEqual(profileJawFill.frameTriangle, {
-    jointIds: ["face-profile-nasal-root", "face-front-chin", "face-front-left-jaw"],
-    edgeFaceIds: ["face-profile-fill-edge-2", "face-jaw-chin-fill-edge-2", undefined],
-    interiorJointId: "head",
+  assert.deepEqual(rig.faces.find((face) => face.id === "face-profile-left-cheek-fill")?.frameTriangle, {
+    jointIds: ["face-profile-nasal-root", "face-front-chin", "face-front-left-cheek"],
+    edgeFaceIds: ["face-profile-fill-edge-2", undefined, undefined],
   });
-  assert.equal(rig.faces.some((face) => face.id.includes("cheek-fill")), false);
+  assert.deepEqual(rig.faces.find((face) => face.id === "face-profile-left-jaw-fill")?.frameTriangle, {
+    jointIds: ["face-front-left-cheek", "face-front-chin", "face-front-left-jaw"],
+    edgeFaceIds: ["face-profile-left-cheek-fill-edge-1", "face-jaw-chin-fill-edge-2", undefined],
+  });
+  assert.deepEqual(rig.faces.find((face) => face.id === "face-profile-right-cheek-fill")?.frameTriangle, {
+    jointIds: ["face-profile-nasal-root", "face-front-right-cheek", "face-front-chin"],
+    edgeFaceIds: [undefined, undefined, "face-profile-fill-edge-2"],
+  });
+  assert.deepEqual(rig.faces.find((face) => face.id === "face-profile-right-jaw-fill")?.frameTriangle, {
+    jointIds: ["face-front-right-cheek", "face-front-right-jaw", "face-front-chin"],
+    edgeFaceIds: [undefined, "face-jaw-chin-fill-edge-1", "face-profile-right-cheek-fill-edge-1"],
+  });
+  assert.equal(rig.faces.filter((face) => face.frameTriangle
+    && face.id.startsWith("face-profile-") && face.id.includes("cheek-fill")).length, 2);
   assert.deepEqual(rig.faces.filter((face) => face.id.startsWith("face-jaw-chin-fill-edge-"))
     .map((face) => face.cameraFacingLimb), [
       { startJointId: "face-front-left-jaw", endJointId: "face-front-right-jaw" },
@@ -299,6 +312,14 @@ test("the front face frame extends the sphere into a symmetric jaw silhouette", 
   ], [45, 135, -90]);
   assert.equal(rig.faces.some((face) => face.id.startsWith("face-nose-jaw-")), false);
   for (const side of ["left", "right"]) {
+    const direction = side === "left" ? -1 : 1;
+    const cheek = rig.joints.find((joint) => joint.id === `face-front-${side}-cheek`)!;
+    assert.deepEqual({ x: cheek.x, y: cheek.y, z: cheek.z - head.z, radius: cheek.radius }, {
+      x: direction * DEFAULT_FACE_CHEEKBONE_CENTER.x,
+      y: DEFAULT_FACE_CHEEKBONE_CENTER.y,
+      z: DEFAULT_FACE_CHEEKBONE_CENTER.z,
+      radius: DEFAULT_FACE_CHEEKBONE_RADIUS,
+    });
   }
   assert.equal(rig.faces.some((face) => face.id === "face-profile-edge-chin-lower-attach"), false);
   for (const side of ["left", "right"]) {
@@ -307,7 +328,19 @@ test("the front face frame extends the sphere into a symmetric jaw silhouette", 
       startJointId: `face-front-${side}-skull-attach`,
       endJointId: `face-front-${side}-jaw`,
     });
+    assert.deepEqual(rig.faces.find((face) => face.id === `face-front-${side}-skull-cheek`)?.cameraFacingLimb, {
+      startJointId: `face-front-${side}-skull-attach`,
+      endJointId: `face-front-${side}-cheek`,
+    });
   }
+  assert.deepEqual(rig.faces.find((face) => face.id === "face-front-left-skull-cheek-fill")?.frameTriangle, {
+    jointIds: ["face-front-left-skull-attach", "face-front-left-cheek", "face-front-left-jaw"],
+    edgeFaceIds: ["face-front-left-skull-cheek", "face-profile-left-jaw-fill-edge-2", "face-front-left-skull-jaw"],
+  });
+  assert.deepEqual(rig.faces.find((face) => face.id === "face-front-right-skull-cheek-fill")?.frameTriangle, {
+    jointIds: ["face-front-right-skull-attach", "face-front-right-cheek", "face-front-right-jaw"],
+    edgeFaceIds: ["face-front-right-skull-cheek", "face-profile-right-jaw-fill-edge-0", "face-front-right-skull-jaw"],
+  });
   return;
 
   assert.equal(rig.faces.some((candidate) => candidate.id === "face-front"), false);
@@ -417,6 +450,65 @@ test("mask-disabled head frames keep complete primitives in representative depth
   assert.doesNotMatch(host.innerHTML, /<mask\b/);
 });
 
+test("mask-enabled lower-head frames use ordinary registered-surface depth order", () => {
+  const rig = createDefaultRig();
+  const host = { innerHTML: "" } as SVGSVGElement;
+  const viewState: EditorViewState = {
+    outlinesVisible: true, masksEnabled: true, selectedFaceId: null, selectedTarget: "joint",
+    inspectorTab: "selection", editBodyProportions: false, activeTool: "select",
+    paintColor: "#dca27b", paintPaletteId: null,
+  };
+
+  renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
+  const position = (id: string) => host.innerHTML.indexOf(`data-render-surface="${id}"`);
+  const positiveFill = position("face:face-profile-fill:positive");
+  const negativeFill = position("face:face-profile-fill:negative");
+  const rearEdge = position("face:face-profile-fill-edge-2");
+  const frontEdge = position("face:face-profile-fill-edge-0");
+
+  assert.ok(rearEdge >= 0 && positiveFill >= 0 && negativeFill >= 0 && frontEdge >= 0);
+  assert.ok(rearEdge < positiveFill && rearEdge < negativeFill,
+    "a rear frame tube is painted before the nearer registered tangent surfaces");
+  assert.ok(positiveFill < frontEdge && negativeFill < frontEdge,
+    "a front frame tube is painted after the registered tangent surfaces");
+  assert.doesNotMatch(host.innerHTML, /frame-polyhedron/);
+});
+
+test("lower-head frame registration stays fixed when local-depth masks toggle", () => {
+  const rig = createDefaultRig();
+  rig.worldRotation = { x: 0, y: 51, z: 0 };
+  const render = (masksEnabled: boolean) => {
+    const host = { innerHTML: "" } as SVGSVGElement;
+    renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, {
+      outlinesVisible: true, masksEnabled, selectedFaceId: null, selectedTarget: "joint",
+      inspectorTab: "selection", editBodyProportions: false, activeTool: "select",
+      paintColor: "#dca27b", paintPaletteId: null,
+    });
+    return host.innerHTML;
+  };
+  const unmasked = render(false);
+  const masked = render(true);
+  const lowerHeadIds = (markup: string) => [...markup.matchAll(/data-render-surface="([^"]+)"/g)]
+    .map((match) => match[1])
+    .filter((id) => /^(?:joint:face-|face:face-)/.test(id))
+    .sort();
+  assert.deepEqual(lowerHeadIds(masked), lowerHeadIds(unmasked));
+
+  const geometrySignature = (markup: string, id: string) => {
+    const start = markup.indexOf(`data-render-surface="${id}"`);
+    assert.ok(start >= 0, `missing ${id}`);
+    const end = markup.indexOf('data-render-surface="', start + id.length + 21);
+    const block = markup.slice(start, end >= 0 ? end : undefined);
+    return [...block.matchAll(/\s(points|d|cx|cy|r|x1|y1|x2|y2)="([^"]+)"/g)]
+      .map((match) => `${match[1]}=${match[2]}`);
+  };
+  for (const id of lowerHeadIds(masked)) {
+    assert.deepEqual(geometrySignature(masked, id), geometrySignature(unmasked, id), id);
+  }
+  assert.match(masked, /data-surface-occlusion-id="face:face-profile-fill:(?:positive|negative)"/);
+  assert.doesNotMatch(unmasked, /data-surface-occlusion-id="face:face-profile-fill:/);
+});
+
 test("one authored nose frame keeps both derived tangent surfaces through opposite views", () => {
   const rig = createDefaultRig();
   assert.equal(rig.faces.filter((face) => face.id === "face-profile-fill").length, 1);
@@ -433,7 +525,7 @@ test("one authored nose frame keeps both derived tangent surfaces through opposi
   }
 });
 
-test("the head workspace exposes symmetric jaw and nose controls", () => {
+test("the head workspace exposes symmetric cheek, jaw, and nose controls", () => {
   const state = new RigState(createDefaultRig());
   const element = {
     innerHTML: "",
@@ -447,6 +539,10 @@ test("the head workspace exposes symmetric jaw and nose controls", () => {
   };
   renderInspector(element, state, { jointId: null, axisId: null, jointIds: [] }, () => {}, viewState, () => {});
   assert.match(element.innerHTML, /두상 프레임/);
+  assert.match(element.innerHTML, /id="head-cheek-width"/);
+  assert.match(element.innerHTML, /id="head-cheek-height"/);
+  assert.match(element.innerHTML, /id="head-cheek-depth"/);
+  assert.match(element.innerHTML, /id="head-cheek-radius"/);
   assert.match(element.innerHTML, /id="head-jaw-width"/);
   assert.match(element.innerHTML, /id="head-nose-depth"/);
 
@@ -454,11 +550,19 @@ test("the head workspace exposes symmetric jaw and nose controls", () => {
   state.setFaceFrameJointPositions({
     "face-front-left-jaw": { x: -31, y: 51 },
     "face-front-right-jaw": { x: 31, y: 51 },
+    "face-front-left-cheek": { x: -29, y: 30, headZ: 28, radius: 12 },
+    "face-front-right-cheek": { x: 29, y: 30, headZ: 28, radius: 12 },
     "face-profile-nose-tip": { y: 11, headZ: 67 },
   });
   assert.equal(state.getJoint("face-front-left-jaw").x, -31);
   assert.equal(state.getJoint("face-front-right-jaw").x, 31);
   assert.equal(state.getJoint("face-profile-nose-tip").z - head.z, 67);
+  assert.deepEqual([
+    state.getJoint("face-front-left-cheek").x,
+    state.getJoint("face-front-right-cheek").x,
+    state.getJoint("face-front-left-cheek").radius,
+    state.getJoint("face-front-right-cheek").radius,
+  ], [-29, 29, 12, 12]);
   state.setFaceFrameJointPositions({ "face-profile-nasal-root": { y: 99 } });
   assert.equal(state.getJoint("face-profile-nasal-root").y, 5);
   assert.ok(validateRig(state.rig).every((error) => error !== "Upper-jaw anchor must remain inside head-base"));
@@ -481,12 +585,16 @@ test("head-frame reset scales its landmarks from the current head-base sphere", 
   const nasalRoot = state.getJoint("face-profile-nasal-root");
   const leftAttach = state.getJoint("face-front-left-skull-attach");
   const leftJaw = state.getJoint("face-front-left-jaw");
+  const leftCheek = state.getJoint("face-front-left-cheek");
   assert.equal(nasalRoot.y, -12 - frame.y + DEFAULT_FACE_PROFILE_POINTS[0].y * scale);
   assert.equal(nasalRoot.z, head.z + (DEFAULT_FACE_PROFILE_POINTS[0].z - head.z) * scale);
   assert.equal(nasalRoot.radius, DEFAULT_FACE_PROFILE_POINTS[0].radius * scale);
   assert.equal(leftAttach.radius, 4 * scale);
   assert.equal(leftJaw.x, DEFAULT_FACE_FRONT_POINTS[0].x * scale);
   assert.equal(leftJaw.z, head.z + (DEFAULT_FACE_FRONT_POINTS[0].z - head.z) * scale);
+  assert.equal(leftCheek.x, -DEFAULT_FACE_CHEEKBONE_CENTER.x * scale);
+  assert.equal(leftCheek.z, head.z + DEFAULT_FACE_CHEEKBONE_CENTER.z * scale);
+  assert.equal(leftCheek.radius, DEFAULT_FACE_CHEEKBONE_RADIUS * scale);
   // The hidden skull attachment is no longer an arbitrary point inside the
   // skull. It is internally tangent to the skull and shares the same tangent
   // plane as its externally tangent jaw tube, regardless of skull scale.
@@ -523,6 +631,17 @@ test("skull-jaw attachments stay tangent when an edited jaw enters the skull", (
   const headBase = state.getArtShape("head-base");
   assert.equal(headBase.kind, "sphere");
   const centerOffsetY = headBase.vertices[0].source === "joint-center" ? headBase.vertices[0].offsetY : 0;
+
+  const initialAttachment = state.getJoint("face-front-left-skull-attach");
+  const initialAttachmentPosition = { x: initialAttachment.x, y: initialAttachment.y, z: initialAttachment.z };
+  state.setFaceFrameJointPositions({
+    "face-front-left-cheek": { x: -30, y: 31, headZ: 29, radius: 12 },
+  });
+  assert.deepEqual({
+    x: state.getJoint("face-front-left-skull-attach").x,
+    y: state.getJoint("face-front-left-skull-attach").y,
+    z: state.getJoint("face-front-left-skull-attach").z,
+  }, initialAttachmentPosition);
 
   state.setFaceFrameJointPositions({
     "face-front-left-jaw": { x: -1, y: -frame.y + centerOffsetY, headZ: 0 },

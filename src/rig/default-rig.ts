@@ -3,6 +3,7 @@ import { DEFAULT_AVATAR_PRESET_ID, getAvatarProportionPreset } from "../presets/
 import {
   createDefaultFaceFrameFaces,
   createDefaultFaceFrameJoint,
+  createDefaultFaceCheekJoints,
   createDefaultFaceFrontJoints,
   createDefaultFaceSkullJawAttachJoints,
   createDefaultFaceProfileJoints,
@@ -55,6 +56,7 @@ export function createDefaultRig(): Rig {
       createDefaultFaceFrameJoint(depth.chest),
       ...createDefaultFaceProfileJoints(depth.chest),
       ...createDefaultFaceFrontJoints(depth.chest),
+      ...createDefaultFaceCheekJoints(depth.chest),
       ...createDefaultFaceSkullJawAttachJoints(depth.chest),
       { id: "left-shoulder", groupId: "left-arm", parentJointId: "chest", x: -shoulderOffset, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, surfaceProfileId: "rounded-rect", surfaceScale: { x: 1, y: 1, z: 1 }, capsuleFlatAxes: ["x"], capsuleFlatLengths: { x: preset.shoulderFlatLength }, capsuleAxisExpansionRules: { x: { mode: "directional", fixedSide: -1 } }, capsuleFlatAlignment: "peer-outward", axes: [{ id: "upper-arm", angle: 90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 18, guideVisible: true, bodyVisible: true },
       { id: "right-shoulder", groupId: "right-arm", parentJointId: "chest", x: shoulderOffset, y: 0, z: 0, localRotation: 0, radius: preset.armRadius, surfaceProfileId: "rounded-rect", surfaceScale: { x: 1, y: 1, z: 1 }, capsuleFlatAxes: ["x"], capsuleFlatLengths: { x: preset.shoulderFlatLength }, capsuleAxisExpansionRules: { x: { mode: "directional", fixedSide: -1 } }, capsuleFlatAlignment: "peer-outward", axes: [{ id: "upper-arm", angle: -90, pointSides: [-1, 1], alignment: "child-perpendicular" }], renderOrder: 22, guideVisible: true, bodyVisible: true },

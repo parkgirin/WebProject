@@ -645,7 +645,6 @@ export function renderSvgEditor(
     frameVertexCache.set(jointId, value);
     return value;
   };
-  const frameJointIds = [...new Set(faceDefinitions.flatMap((face) => face.frameTriangle?.jointIds ?? []))];
   const frameTriangleSurfaces = (
     jointIds: [string, string, string],
     edgeFaceIds?: [string | undefined, string | undefined, string | undefined],
@@ -2028,6 +2027,109 @@ export function renderSvgEditor(
       ${polygons.map((polygon) => `<polygon data-sphere-tube-occluder="${escapeXml(polygon.id)}" points="${polygon.points.map((point) => `${point.x},${point.y}`).join(" ")}" fill="#000" />`).join("")}
     </mask>`);
   }
+  // Polygon faces are ordinary registered surfaces too. Sample their visible
+  // area against every overlapping sphere, tube and polygon instead of relying
+  // on one representative depth for the whole face. This is especially
+  // important for the two model-space tangent surfaces of a frame triangle.
+  for (const target of (masksEnabled ? polygonSurfaces : [])) {
+    if (coverageSurfaceIds.has(target.id)) continue;
+    const candidates: Array<{
+      id: string;
+      bounds: RenderSurface["bounds"];
+      depthAt: (point: Point) => number | null;
+    }> = [
+      ...sphereSurfaces.filter((candidate) => canOcclude(target, candidate)).map((candidate) => ({
+        id: candidate.id,
+        bounds: candidate.bounds,
+        depthAt: (point: Point) => sphereDepthAt(candidate, point),
+      })),
+      ...limbSurfaces.filter((candidate) => {
+        if (!canOcclude(target, candidate)) return false;
+        // A frame face and its own boundary tube meet at the tangent edge;
+        // neither should cut a sampled crack into the other there.
+        return !candidate.jointIds.every((jointId) => target.jointIds.includes(jointId));
+      }).map((candidate) => ({
+        id: candidate.id,
+        bounds: candidate.bounds,
+        depthAt: (point: Point) => tubeDepthAt(candidate, point),
+      })),
+      ...polygonSurfaces.filter((candidate) => candidate.id !== target.id
+        && !coverageSurfaceIds.has(candidate.id)
+        && canOcclude(target, candidate)).map((candidate) => ({
+          id: candidate.id,
+          bounds: candidate.bounds,
+          depthAt: (point: Point) => polygonDepthAt(candidate, point),
+        })),
+    ];
+    const occlusionPolygons: Array<{ id: string; points: Point[] }> = [];
+    for (const candidate of candidates) {
+      const bounds = {
+        minX: Math.max(target.bounds.minX, candidate.bounds.minX),
+        minY: Math.max(target.bounds.minY, candidate.bounds.minY),
+        maxX: Math.min(target.bounds.maxX, candidate.bounds.maxX),
+        maxY: Math.min(target.bounds.maxY, candidate.bounds.maxY),
+      };
+      if (bounds.maxX - bounds.minX <= 1e-7 || bounds.maxY - bounds.minY <= 1e-7) continue;
+      const rows = 28;
+      const columns = 28;
+      const slices: Array<{ left: Point; right: Point } | null> = [];
+      const isCandidateInFront = (point: Point) => {
+        const targetDepth = polygonDepthAt(target, point);
+        const candidateDepth = candidate.depthAt(point);
+        return targetDepth !== null && candidateDepth !== null
+          && candidateDepth > targetDepth + 1e-5;
+      };
+      for (let row = 0; row <= rows; row += 1) {
+        const y = bounds.minY + (bounds.maxY - bounds.minY) * row / rows;
+        const samples = Array.from({ length: columns + 1 }, (_, column) => {
+          const amount = column / columns;
+          const point = { x: bounds.minX + (bounds.maxX - bounds.minX) * amount, y };
+          return { amount, point, hidden: isCandidateInFront(point) };
+        });
+        const hiddenIndexes = samples.flatMap((sample, index) => sample.hidden ? [index] : []);
+        if (!hiddenIndexes.length) {
+          slices.push(null);
+          continue;
+        }
+        const boundary = (outside: number, inside: number) => {
+          let outsideAmount = samples[outside]?.amount ?? samples[inside].amount;
+          let insideAmount = samples[inside].amount;
+          for (let iteration = 0; iteration < 7; iteration += 1) {
+            const middle = (outsideAmount + insideAmount) / 2;
+            const point = { x: bounds.minX + (bounds.maxX - bounds.minX) * middle, y };
+            if (isCandidateInFront(point)) insideAmount = middle;
+            else outsideAmount = middle;
+          }
+          return { x: bounds.minX + (bounds.maxX - bounds.minX) * insideAmount, y };
+        };
+        const first = hiddenIndexes[0];
+        const last = hiddenIndexes[hiddenIndexes.length - 1];
+        slices.push({
+          left: first === 0 ? samples[first].point : boundary(first - 1, first),
+          right: last === columns ? samples[last].point : boundary(last + 1, last),
+        });
+      }
+      let segment: Array<{ left: Point; right: Point }> = [];
+      for (const slice of [...slices, null]) {
+        if (slice) {
+          segment.push(slice);
+          continue;
+        }
+        if (segment.length >= 2) occlusionPolygons.push({
+          id: candidate.id,
+          points: [...segment.map(({ left }) => left), ...segment.map(({ right }) => right).reverse()],
+        });
+        segment = [];
+      }
+    }
+    if (!occlusionPolygons.length) continue;
+    const maskId = `surface-occlusion-mask-${target.id}`;
+    surfaceOcclusionMaskIds.set(target.id, maskId);
+    surfaceOcclusionMaskDefs.push(`<mask id="${escapeXml(maskId)}" data-surface-occlusion-id="${escapeXml(target.id)}" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="4600" height="4780" mask-type="luminance">
+      <rect x="-2000" y="-2000" width="4600" height="4780" fill="#fff" />
+      ${occlusionPolygons.map((polygon) => `<polygon data-surface-depth-occluder="${escapeXml(polygon.id)}" points="${polygon.points.map((point) => `${point.x},${point.y}`).join(" ")}" fill="#000" />`).join("")}
+    </mask>`);
+  }
   // Internal lines are reserved for actual surface intersections. Do not
   // synthesize a crease merely because two tube axes meet at a joint: that
   // heuristic recreates the construction seam the joined contour removes.
@@ -3052,7 +3154,7 @@ export function renderSvgEditor(
       sourceFaceId: face.id,
       groupId: face.groupId,
       order: getFaceOrder(rig, face),
-      markup: `<g class="body-face-item" data-render-surface="${escapeXml(surface.id)}" data-render-primitive="${renderPrimitiveOf(surface)}" data-vector-path="${vectorPathKind(surface)}"${surfaceOcclusionMaskIds.has(face.id) ? ` mask="url(#${surfaceOcclusionMaskIds.get(face.id)})"` : ""}>
+      markup: `<g class="body-face-item" data-render-surface="${escapeXml(surface.id)}" data-render-primitive="${renderPrimitiveOf(surface)}" data-vector-path="${vectorPathKind(surface)}"${surfaceOcclusionMaskIds.has(surface.id) ? ` mask="url(#${surfaceOcclusionMaskIds.get(surface.id)})"` : ""}>
         ${polygonMask ? `<g mask="url(#${polygonMask})">${tubeMarkup}</g>` : tubeMarkup}
       </g>${capMarkup ? (polygonMask ? `<g mask="url(#${polygonMask})">${capMarkup}</g>` : capMarkup) : ""}`,
     };
@@ -3516,16 +3618,11 @@ export function renderSvgEditor(
         </g>`,
       };
     }) : [];
-  const frameJointIdSet = new Set(frameJointIds);
-  const frameConnectionGroupId = "frame-polyhedron";
   const bodyItems = [...jointItems.map((item) => {
     const jointId = item.id.slice(6);
     return {
       ...item,
       depth: renderedDepthOf(jointId),
-      ...(masksEnabled && frameJointIdSet.has(jointId)
-        ? { connectionGroupId: frameConnectionGroupId, vectorPriority: 2 }
-        : {}),
     };
   }), ...faceItems.map((item) => {
     const face = rig.faces.find((candidate) => candidate.id === item.sourceFaceId)!;
@@ -3540,16 +3637,9 @@ export function renderSvgEditor(
     const frameDepth = face.frameTriangle && surface.kind === "polygon" && surface.patches.length
       ? surface.patches.reduce((sum, patch) => sum + patch.depth, 0) / surface.patches.length
       : undefined;
-    const isFrameTube = Boolean(face.cameraFacingLimb
-      && frameJointIdSet.has(face.cameraFacingLimb.startJointId)
-      && frameJointIdSet.has(face.cameraFacingLimb.endJointId));
     return {
       ...item,
       depth: frameDepth ?? jointIds.reduce((sum, jointId) => sum + renderedDepthOf(jointId), 0) / Math.max(1, jointIds.length),
-      ...(masksEnabled && (face.frameTriangle || isFrameTube) ? {
-        connectionGroupId: frameConnectionGroupId,
-        vectorPriority: face.frameTriangle ? 0 : 1,
-      } : {}),
     };
   }), ...sphereTangentItems, ...maskedPeerCapsuleItems, ...connectionCoverageItems, ...maskedTorsoStripItems, ...maskedWaistHipStripItems, ...torsoCapsuleChainOutlineItems, ...torsoConnectionOutlineItems,
   ...maskedSurfaceIntersectionItems, ...shapeItems, ...bridgeItems];
@@ -4114,10 +4204,9 @@ function compareItemStackOrder(
   first: { groupId?: string; order: number; depth?: number; connectionGroupId?: string; vectorPriority?: number },
   second: { groupId?: string; order: number; depth?: number; connectionGroupId?: string; vectorPriority?: number },
 ): number {
-  // With masks enabled, a frame uses a stable base paint order and its local
-  // depth masks cut the later tube/sphere paint wherever the face is nearer.
-  // Mask-disabled source mode does not submit this connection priority, so
-  // every complete primitive is ordered directly by its representative depth.
+  // Procedural connection sheets may supply a stable within-connection paint
+  // order. Ordinary registered spheres, tubes and faces—including frame-body
+  // parts—do not: their actual surface depth determines their order.
   if (first.connectionGroupId && first.connectionGroupId === second.connectionGroupId) {
     const vectorDifference = (first.vectorPriority ?? 0) - (second.vectorPriority ?? 0);
     if (vectorDifference !== 0) return vectorDifference;

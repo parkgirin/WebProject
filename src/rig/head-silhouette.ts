@@ -21,6 +21,8 @@ export const DEFAULT_FACE_SIDE_POINTS = [] as const;
 export const HEAD_UPPER_SHELL_GROUP_ID = "head-upper-shell";
 export const DEFAULT_FACE_FRONT_CHIN_RADIUS = 14;
 export const DEFAULT_FACE_JAW_RADIUS = 11;
+export const DEFAULT_FACE_CHEEKBONE_RADIUS = 9;
+export const DEFAULT_FACE_CHEEKBONE_CENTER = { x: 24, y: 27, z: 25 } as const;
 export const DEFAULT_FACE_CHIN_CENTER = { x: 0, y: 54, z: 40 } as const;
 export const DEFAULT_FACE_JAW_DEPTH = 7.5;
 export const HEAD_LOWER_FRAME_GROUP_ID = "head-lower-frame";
@@ -139,6 +141,34 @@ export function createDefaultFaceFrontJoints(headZ: number): Joint[] {
   });
 }
 
+export function createDefaultFaceCheekJoints(headZ: number): Joint[] {
+  return (["left", "right"] as const).map((side) => {
+    const x = side === "left" ? -DEFAULT_FACE_CHEEKBONE_CENTER.x : DEFAULT_FACE_CHEEKBONE_CENTER.x;
+    const z = headZ + DEFAULT_FACE_CHEEKBONE_CENTER.z;
+    return {
+      id: `face-front-${side}-cheek`,
+      groupId: HEAD_LOWER_FRAME_GROUP_ID,
+      parentJointId: "face-frame",
+      x,
+      y: DEFAULT_FACE_CHEEKBONE_CENTER.y,
+      z,
+      baseZ: z,
+      baseOffset: {
+        x,
+        y: DEFAULT_FACE_CHEEKBONE_CENTER.y,
+        z: DEFAULT_FACE_CHEEKBONE_CENTER.z - DEFAULT_FACE_FRAME_FORWARD_OFFSET,
+      },
+      localRotation: 0,
+      isVirtual: true,
+      radius: DEFAULT_FACE_CHEEKBONE_RADIUS,
+      axes: [{ id: "point", angle: 0, length: DEFAULT_FACE_PROFILE_EDGE_RADIUS, pointSides: [-1, 1] }],
+      renderOrder: 31,
+      guideVisible: false,
+      bodyVisible: true,
+    } satisfies Joint;
+  });
+}
+
 /**
  * The lower-face frame reaches the cranium through real joints and tubes.
  * These anchors remain inside the head sphere; normal occlusion exposes only
@@ -220,7 +250,7 @@ function createFrameTriangle(
 ): Face[] {
   const triangle: Face = {
     id,
-    frameTriangle: { jointIds, interiorJointId: "head", ...(edgeFaceIds ? { edgeFaceIds } : {}) },
+    frameTriangle: { jointIds, ...(edgeFaceIds ? { edgeFaceIds } : {}) },
     rotationTarget: { type: "child", childJointId: "head" },
     groupId,
     layerOrder,
@@ -247,19 +277,24 @@ export function createDefaultFaceFrameFaces(): Face[] {
     ...createFrameTriangle("face-profile-fill",
       ["face-profile-nasal-root", "face-profile-nose-tip", "face-front-chin"],
       HEAD_LOWER_FRAME_GROUP_ID, 33),
-    // These two existing edges meet at the chin. Close their frame with the
-    // missing nasal-root-to-left-jaw edge so the renderer can generate the
-    // third triangular lower-face panel from the same shared tube geometry.
-    ...createFrameTriangle("face-profile-jaw-fill",
-      ["face-profile-nasal-root", "face-front-chin", "face-front-left-jaw"],
+    // The cheek spheres split each former nasal-root-to-jaw panel into two
+    // tangent triangles. They are real frame nodes rather than an overlay.
+    ...createFrameTriangle("face-profile-left-cheek-fill",
+      ["face-profile-nasal-root", "face-front-chin", "face-front-left-cheek"],
       HEAD_LOWER_FRAME_GROUP_ID, 34,
-      ["face-profile-fill-edge-2", "face-jaw-chin-fill-edge-2", undefined]),
-    // Mirror the complete cheek cell.  The profile nodes remain on the
-    // centre plane; only the jaw vertex and the two lateral edges differ.
+      ["face-profile-fill-edge-2", undefined, undefined]),
+    ...createFrameTriangle("face-profile-left-jaw-fill",
+      ["face-front-left-cheek", "face-front-chin", "face-front-left-jaw"],
+      HEAD_LOWER_FRAME_GROUP_ID, 34,
+      ["face-profile-left-cheek-fill-edge-1", "face-jaw-chin-fill-edge-2", undefined]),
+    ...createFrameTriangle("face-profile-right-cheek-fill",
+      ["face-profile-nasal-root", "face-front-right-cheek", "face-front-chin"],
+      HEAD_LOWER_FRAME_GROUP_ID, 34,
+      [undefined, undefined, "face-profile-fill-edge-2"]),
     ...createFrameTriangle("face-profile-right-jaw-fill",
-      ["face-profile-nasal-root", "face-front-right-jaw", "face-front-chin"],
+      ["face-front-right-cheek", "face-front-right-jaw", "face-front-chin"],
       HEAD_LOWER_FRAME_GROUP_ID, 34,
-      [undefined, "face-jaw-chin-fill-edge-1", "face-profile-fill-edge-2"]),
+      [undefined, "face-jaw-chin-fill-edge-1", "face-profile-right-cheek-fill-edge-1"]),
     ...(["left", "right"] as const).map((side): Face => ({
       id: `face-front-${side}-skull-jaw`,
       cameraFacingLimb: {
@@ -272,6 +307,30 @@ export function createDefaultFaceFrameFaces(): Face[] {
       vertices: [],
       orderOffset: 0,
     })),
+    // The frontal silhouette keeps the skull-to-jaw tangent above. This
+    // second branch carries the same cranial attachment into the cheek node
+    // so intermediate views have a continuous frame without redefining the
+    // attachment position from the cheek.
+    ...(["left", "right"] as const).map((side): Face => ({
+      id: `face-front-${side}-skull-cheek`,
+      cameraFacingLimb: {
+        startJointId: `face-front-${side}-skull-attach`,
+        endJointId: `face-front-${side}-cheek`,
+      },
+      rotationTarget: { type: "child", childJointId: `face-front-${side}-cheek` },
+      groupId: HEAD_LOWER_FRAME_GROUP_ID,
+      layerOrder: 32,
+      vertices: [],
+      orderOffset: 0,
+    })),
+    ...createFrameTriangle("face-front-left-skull-cheek-fill",
+      ["face-front-left-skull-attach", "face-front-left-cheek", "face-front-left-jaw"],
+      HEAD_LOWER_FRAME_GROUP_ID, 34,
+      ["face-front-left-skull-cheek", "face-profile-left-jaw-fill-edge-2", "face-front-left-skull-jaw"]),
+    ...createFrameTriangle("face-front-right-skull-cheek-fill",
+      ["face-front-right-skull-attach", "face-front-right-cheek", "face-front-right-jaw"],
+      HEAD_LOWER_FRAME_GROUP_ID, 34,
+      ["face-front-right-skull-cheek", "face-profile-right-jaw-fill-edge-0", "face-front-right-skull-jaw"]),
     ...createFrameTriangle("face-jaw-chin-fill",
       ["face-front-left-jaw", "face-front-right-jaw", "face-front-chin"],
       HEAD_LOWER_FRAME_GROUP_ID, 34),
@@ -421,7 +480,6 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
     "face-front-left-attach", "face-front-right-attach",
     "face-front-left-hinge", "face-front-right-hinge",
     "face-front-left-skull-anchor", "face-front-right-skull-anchor",
-    "face-front-left-cheek", "face-front-right-cheek",
   ]);
   rig.joints = rig.joints.filter((joint) => !retiredUpperJointIds.has(joint.id)
     && !joint.id.startsWith("face-side-"));
@@ -430,6 +488,7 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
     && !face.id.startsWith("face-upper-cheek-") && !face.id.startsWith("face-cheek-jaw-")
     && face.id !== "face-jaw-band" && face.id !== "face-jaw-line"
     && face.id !== "face-front-left-skull-jaw" && face.id !== "face-front-right-skull-jaw"
+    && face.id !== "face-front-left-skull-cheek" && face.id !== "face-front-right-skull-cheek"
     && !face.id.startsWith("face-profile-edge-")
     && !face.id.startsWith("face-profile-fill-edge-")
     && !face.id.startsWith("face-profile-jaw-fill-edge-")
@@ -441,6 +500,7 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
   for (const joint of [
     ...createDefaultFaceProfileJoints(head.z),
     ...createDefaultFaceFrontJoints(head.z),
+    ...createDefaultFaceCheekJoints(head.z),
     ...createDefaultFaceSkullJawAttachJoints(head.z),
   ]) {
     const existing = rig.joints.find((candidate) => candidate.id === joint.id);
@@ -511,9 +571,15 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
         && Math.abs(Math.abs(existing.x) - 25) < 1e-9 && existing.y === 25
         && Math.abs(existing.z - head.z - 20) < 1e-9
         && existing.radius === 6;
+      const transientSkullCheekAttach = (existing.id === "face-front-left-skull-attach"
+        || existing.id === "face-front-right-skull-attach")
+        && Math.abs(Math.abs(existing.x) - 32.33988455897661) < 1e-9
+        && Math.abs(existing.y - 29.59629152040567) < 1e-9
+        && Math.abs(existing.z - head.z - 19.549715981344335) < 1e-9
+        && existing.radius === 4;
       if (legacyFrontAttach || legacyFrontJaw || legacyFrontChin
         || previousFrontAttach || previousFrontHinge || previousFrontJaw
-        || misplacedTangentJaw || misplacedTangentChin || previousSkullJawAttach) {
+        || misplacedTangentJaw || misplacedTangentChin || previousSkullJawAttach || transientSkullCheekAttach) {
         existing.x = joint.x;
         existing.y = joint.y;
         existing.z = joint.z;
@@ -653,8 +719,10 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
       || face.id === "face-left-cheek" || face.id === "face-right-cheek"
       || face.id === "face-left-lower-cheek" || face.id === "face-right-lower-cheek"
       || face.id === "face-left-lower-jaw" || face.id === "face-right-lower-jaw"
-      || face.id.startsWith("face-nose-jaw-") || face.id.startsWith("face-front-left-skull-jaw")
-      || face.id.startsWith("face-front-right-skull-jaw")) {
+      || face.id.startsWith("face-nose-jaw-") || face.id.startsWith("face-profile-left-cheek-")
+      || face.id.startsWith("face-profile-left-jaw-") || face.id.startsWith("face-front-left-skull-jaw")
+      || face.id.startsWith("face-front-right-skull-jaw") || face.id.startsWith("face-front-left-skull-cheek")
+      || face.id.startsWith("face-front-right-skull-cheek")) {
       face.groupId = HEAD_LOWER_FRAME_GROUP_ID;
     }
   }

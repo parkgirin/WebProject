@@ -760,10 +760,24 @@ export function createApp(container: HTMLDivElement): void {
     Object.assign(state.rig, fixedOutputView);
     state.endHistoryTransaction();
   };
-  let rotationPreviewActive = false;
+  let livePreviewMode: "rig" | "surface" | null = null;
+  const beginRigPreview = () => { livePreviewMode = "rig"; };
+  const beginSurfacePreview = () => { livePreviewMode = "surface"; };
+  const endLivePreview = () => {
+    if (!livePreviewMode) return;
+    livePreviewMode = null;
+    render();
+  };
   const render = () => {
-    if (rotationPreviewActive) {
+    if (livePreviewMode === "rig") {
       renderSvgEditor(svg, state.rig, selection, { ...viewState, rigPreviewOnly: true });
+      return;
+    }
+    if (livePreviewMode === "surface") {
+      // Shape sliders need visible silhouette feedback, but local-depth masks
+      // are the expensive part. Rebuild the unmasked surfaces while dragging
+      // and run the complete compositor once when the gesture finishes.
+      renderSvgEditor(svg, state.rig, selection, { ...viewState, masksEnabled: false });
       return;
     }
     if (viewState.selectedShapeId && !state.rig.artShapes?.some((shape) => shape.id === viewState.selectedShapeId)) {
@@ -933,7 +947,10 @@ export function createApp(container: HTMLDivElement): void {
       : state.rig;
     renderSvgEditor(svg, renderedRig, selection, viewState);
     if (inspector.dataset.liveRangeEditing !== "true") {
-      renderInspector(inspector, state, selection, setSelection, viewState, setViewState);
+      renderInspector(inspector, state, selection, setSelection, viewState, setViewState, {
+        start: beginSurfacePreview,
+        end: endLivePreview,
+      });
     }
     scheduleWorkspaceCache();
   };
@@ -984,12 +1001,8 @@ export function createApp(container: HTMLDivElement): void {
   state.subscribe(render);
   const viewport = enablePointerInput(svg, {
     state,
-    onRotationPreviewStart: () => { rotationPreviewActive = true; },
-    onRotationPreviewEnd: () => {
-      if (!rotationPreviewActive) return;
-      rotationPreviewActive = false;
-      render();
-    },
+    onRotationPreviewStart: beginRigPreview,
+    onRotationPreviewEnd: endLivePreview,
     getSelection: () => selection,
     setOutputPivot: (x, y) => state.setOutputPivot("manual", x, y),
     getEditBodyProportions: () => viewState.editBodyProportions,
@@ -1714,7 +1727,7 @@ export function createApp(container: HTMLDivElement): void {
     render();
   });
   globalAxisInputs.forEach((input) => input.addEventListener("input", () => {
-    rotationPreviewActive = true;
+    beginRigPreview();
     if (input.dataset.historyActive !== "true") {
       input.dataset.historyActive = "true";
       state.beginHistoryTransaction();
@@ -1726,8 +1739,7 @@ export function createApp(container: HTMLDivElement): void {
   globalAxisInputs.forEach((input) => input.addEventListener("change", () => {
     delete input.dataset.historyActive;
     state.endHistoryTransaction();
-    rotationPreviewActive = false;
-    render();
+    endLivePreview();
   }));
   globalAxisNumbers.forEach((input) => input.addEventListener("change", () => state.setGlobalAxisRotation(input.dataset.globalAxisNumber as "x" | "y" | "z", input.valueAsNumber)));
   perspectiveEnabledInput.addEventListener("change", () => state.setPerspectiveEnabled(perspectiveEnabledInput.checked));
