@@ -14,15 +14,15 @@ const LEGACY_FACE_FOREHEAD_RADIUS = 10;
 export const DEFAULT_FACE_FOREHEAD_RADIUS = LEGACY_FACE_FOREHEAD_RADIUS;
 export const DEFAULT_FACE_JAW_HINGE_RADIUS = 6;
 export const DEFAULT_FACE_SKULL_JAW_ATTACH_RADIUS = 4;
-export const DEFAULT_FACE_SKULL_JAW_ATTACH_WIDTH = 40;
-export const DEFAULT_FACE_SKULL_JAW_ATTACH_HEIGHT = 25;
-export const DEFAULT_FACE_SKULL_JAW_ATTACH_DEPTH = 0;
+export const DEFAULT_FACE_SKULL_JAW_ATTACH_WIDTH = 43;
+export const DEFAULT_FACE_SKULL_JAW_ATTACH_HEIGHT = 20;
+export const DEFAULT_FACE_SKULL_JAW_ATTACH_DEPTH = -1;
 export const DEFAULT_FACE_SIDE_POINTS = [] as const;
 export const HEAD_UPPER_SHELL_GROUP_ID = "head-upper-shell";
 export const DEFAULT_FACE_FRONT_CHIN_RADIUS = 14;
 export const DEFAULT_FACE_JAW_RADIUS = 11;
 export const DEFAULT_FACE_CHEEKBONE_RADIUS = 9;
-export const DEFAULT_FACE_CHEEKBONE_CENTER = { x: 24, y: 27, z: 25 } as const;
+export const DEFAULT_FACE_CHEEKBONE_CENTER = { x: 24, y: 27, z: 32 } as const;
 export const DEFAULT_FACE_CHIN_CENTER = { x: 0, y: 54, z: 40 } as const;
 export const DEFAULT_FACE_JAW_DEPTH = 7.5;
 export const HEAD_LOWER_FRAME_GROUP_ID = "head-lower-frame";
@@ -30,15 +30,15 @@ export const HEAD_LOWER_FRAME_GROUP_ID = "head-lower-frame";
 export const DEFAULT_FACE_PROFILE_POINTS = [
   // The nasal-root node sits just inside the cranial surface. It anchors the
   // small nasal bridge and becomes the upper vertex of the lower-face patches.
-  { id: "nasal-root", y: 5, z: 43, radius: DEFAULT_FACE_NASAL_ROOT_RADIUS },
-  { id: "nose-tip", y: 15.5, z: 61, radius: DEFAULT_FACE_NOSE_RADIUS },
+  { id: "nasal-root", y: 8, z: 43, radius: DEFAULT_FACE_NASAL_ROOT_RADIUS },
+  { id: "nose-tip", y: 30, z: 58, radius: DEFAULT_FACE_NOSE_RADIUS },
   { id: "chin", y: DEFAULT_FACE_CHIN_CENTER.y, z: DEFAULT_FACE_CHIN_CENTER.z },
 ] as const;
 
 export const DEFAULT_FACE_FRONT_POINTS = [
-  { id: "left-jaw", x: -26, y: 47, z: DEFAULT_FACE_JAW_DEPTH, radius: DEFAULT_FACE_JAW_RADIUS },
+  { id: "left-jaw", x: -26, y: 42, z: DEFAULT_FACE_JAW_DEPTH, radius: DEFAULT_FACE_JAW_RADIUS },
   { id: "chin", ...DEFAULT_FACE_CHIN_CENTER, radius: DEFAULT_FACE_FRONT_CHIN_RADIUS },
-  { id: "right-jaw", x: 26, y: 47, z: DEFAULT_FACE_JAW_DEPTH, radius: DEFAULT_FACE_JAW_RADIUS },
+  { id: "right-jaw", x: 26, y: 42, z: DEFAULT_FACE_JAW_DEPTH, radius: DEFAULT_FACE_JAW_RADIUS },
 ] as const;
 
 // Non-output landmarks widen only the frontal lower-face patches. They sit
@@ -577,9 +577,33 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
         && Math.abs(existing.y - 29.59629152040567) < 1e-9
         && Math.abs(existing.z - head.z - 19.549715981344335) < 1e-9
         && existing.radius === 4;
+      const previousStockJaw = (existing.id === "face-front-left-jaw"
+        || existing.id === "face-front-right-jaw")
+        && Math.abs(Math.abs(existing.x) - 26) < 1e-9 && existing.y === 47
+        && Math.abs(existing.z - head.z - DEFAULT_FACE_JAW_DEPTH) < 1e-9
+        && existing.radius === DEFAULT_FACE_JAW_RADIUS;
+      const previousStockCheek = (existing.id === "face-front-left-cheek"
+        || existing.id === "face-front-right-cheek")
+        && Math.abs(Math.abs(existing.x) - 24) < 1e-9 && existing.y === 27
+        && Math.abs(existing.z - head.z - 25) < 1e-9
+        && existing.radius === DEFAULT_FACE_CHEEKBONE_RADIUS;
+      const previousStockNasalRoot = existing.id === "face-profile-nasal-root"
+        && existing.x === 0 && existing.y === 5
+        && Math.abs(existing.z - head.z - 43) < 1e-9
+        && existing.radius === DEFAULT_FACE_NASAL_ROOT_RADIUS;
+      const previousStockNoseTip = existing.id === "face-profile-nose-tip"
+        && existing.x === 0 && existing.y === 15.5
+        && Math.abs(existing.z - head.z - 61) < 1e-9
+        && existing.radius === DEFAULT_FACE_NOSE_RADIUS;
+      const previousStockSkullAttach = (existing.id === "face-front-left-skull-attach"
+        || existing.id === "face-front-right-skull-attach")
+        && Math.abs(Math.abs(existing.x) - 40) < 1e-9 && existing.y === 25
+        && Math.abs(existing.z - head.z) < 1e-9 && existing.radius === 4;
       if (legacyFrontAttach || legacyFrontJaw || legacyFrontChin
         || previousFrontAttach || previousFrontHinge || previousFrontJaw
-        || misplacedTangentJaw || misplacedTangentChin || previousSkullJawAttach || transientSkullCheekAttach) {
+        || misplacedTangentJaw || misplacedTangentChin || previousSkullJawAttach || transientSkullCheekAttach
+        || previousStockJaw || previousStockCheek || previousStockNasalRoot || previousStockNoseTip
+        || previousStockSkullAttach) {
         existing.x = joint.x;
         existing.y = joint.y;
         existing.z = joint.z;

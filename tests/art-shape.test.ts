@@ -137,7 +137,8 @@ test("the smaller head sphere leaves the forward face frame in the side silhouet
   assert.equal(frame.z - head.z, DEFAULT_FACE_FRAME_FORWARD_OFFSET);
   assert.equal(rig.joints.find((joint) => joint.id === "face-profile-nasal-root")?.radius,
     DEFAULT_FACE_NASAL_ROOT_RADIUS);
-  assert.equal(rig.joints.find((joint) => joint.id === "face-profile-nasal-root")?.y, 5);
+  assert.equal(rig.joints.find((joint) => joint.id === "face-profile-nasal-root")?.y,
+    DEFAULT_FACE_PROFILE_POINTS[0].y);
   assert.equal(rig.joints.some((joint) => joint.id === "face-profile-lower-attach"), false);
   assert.equal(rig.faces.some((face) => face.id === "face-profile-fill-edge-0"), true);
   assert.equal(rig.faces.some((face) => face.id === "face-profile-fill-edge-1"), true);
@@ -543,8 +544,12 @@ test("the head workspace exposes symmetric cheek, jaw, and nose controls", () =>
   assert.match(element.innerHTML, /id="head-cheek-height"/);
   assert.match(element.innerHTML, /id="head-cheek-depth"/);
   assert.match(element.innerHTML, /id="head-cheek-radius"/);
+  assert.match(element.innerHTML,
+    /id="head-cheek-depth"[\s\S]*?data-centered-min="20" data-centered-max="44" data-centered-default="32"/);
   assert.match(element.innerHTML, /id="head-jaw-width"/);
   assert.match(element.innerHTML, /id="head-nose-depth"/);
+  assert.match(element.innerHTML,
+    /id="head-nose-depth"[\s\S]*?data-centered-min="46" data-centered-max="70" data-centered-default="58"/);
 
   const head = state.getJoint("head");
   state.setFaceFrameJointPositions({
@@ -564,7 +569,7 @@ test("the head workspace exposes symmetric cheek, jaw, and nose controls", () =>
     state.getJoint("face-front-right-cheek").radius,
   ], [-29, 29, 12, 12]);
   state.setFaceFrameJointPositions({ "face-profile-nasal-root": { y: 99 } });
-  assert.equal(state.getJoint("face-profile-nasal-root").y, 5);
+  assert.equal(state.getJoint("face-profile-nasal-root").y, DEFAULT_FACE_PROFILE_POINTS[0].y);
   assert.ok(validateRig(state.rig).every((error) => error !== "Upper-jaw anchor must remain inside head-base"));
 });
 
@@ -770,7 +775,7 @@ test("the first front frame depths migrate onto the sphere and side jaw depth", 
     assert.equal(jaw.baseOffset?.z, DEFAULT_FACE_JAW_DEPTH - DEFAULT_FACE_FRAME_FORWARD_OFFSET);
     assert.equal(jaw.radius, DEFAULT_FACE_JAW_RADIUS);
     assert.equal(Math.abs(jaw.x), 26);
-    assert.equal(jaw.y, 47);
+    assert.equal(jaw.y, DEFAULT_FACE_FRONT_POINTS[0].y);
   }
   assert.equal(state.getJoint("face-front-chin").y, DEFAULT_FACE_CHIN_CENTER.y);
 });

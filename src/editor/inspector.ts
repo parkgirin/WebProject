@@ -442,22 +442,22 @@ export function renderInspector(
       <p class="hint">머리 기준 좌표로 광대·하관·코 프레임을 조절합니다. 좌우 광대와 턱선은 항상 대칭으로 이동합니다. 두개골 접속 구와 턱선 튜브는 정면 외곽을 만들며, 광대는 정면과 측면 사이의 면 굴곡을 조절합니다.</p>
       <button type="button" data-reset-face-frame>두개골 맞춤 초기화</button>
       <h3>광대</h3>
-      ${renderCenteredHeadRange("광대 폭", "head-cheek-width", 8, 45, (Math.abs(leftCheek.x) + Math.abs(rightCheek.x)) / 2, DEFAULT_FACE_CHEEKBONE_CENTER.x * headScale)}
-      ${renderCenteredHeadRange("광대 높이", "head-cheek-height", 5, 50, (leftCheek.y + rightCheek.y) / 2, skullLocalY(DEFAULT_FACE_CHEEKBONE_CENTER.y))}
-      ${renderCenteredHeadRange("광대 전방", "head-cheek-depth", 0, 55, ((leftCheek.z + rightCheek.z) / 2) - head.z, DEFAULT_FACE_CHEEKBONE_CENTER.z * headScale)}
-      ${renderCenteredHeadRange("광대 크기", "head-cheek-radius", 3, 20, (leftCheek.radius + rightCheek.radius) / 2, DEFAULT_FACE_CHEEKBONE_RADIUS * headScale)}
+      ${renderCenteredHeadRange("광대 폭", "head-cheek-width", 14, 34, (Math.abs(leftCheek.x) + Math.abs(rightCheek.x)) / 2, DEFAULT_FACE_CHEEKBONE_CENTER.x * headScale)}
+      ${renderCenteredHeadRange("광대 높이", "head-cheek-height", 17, 37, (leftCheek.y + rightCheek.y) / 2, skullLocalY(DEFAULT_FACE_CHEEKBONE_CENTER.y))}
+      ${renderCenteredHeadRange("광대 전방", "head-cheek-depth", 20, 44, ((leftCheek.z + rightCheek.z) / 2) - head.z, DEFAULT_FACE_CHEEKBONE_CENTER.z * headScale)}
+      ${renderCenteredHeadRange("광대 크기", "head-cheek-radius", 5, 14, (leftCheek.radius + rightCheek.radius) / 2, DEFAULT_FACE_CHEEKBONE_RADIUS * headScale)}
       <h3>하관</h3>
-      ${renderCenteredHeadRange("턱 폭", "head-jaw-width", 12, 42, (Math.abs(leftJaw.x) + Math.abs(rightJaw.x)) / 2, Math.abs(defaultJaw.x) * headScale)}
-      ${renderCenteredHeadRange("턱선 높이", "head-jaw-height", 25, 68, (leftJaw.y + rightJaw.y) / 2, skullLocalY(defaultJaw.y))}
-      ${renderCenteredHeadRange("턱끝 전방", "head-chin-depth", 10, 65, chin.z - head.z, defaultChin.z * headScale)}
+      ${renderCenteredHeadRange("턱 폭", "head-jaw-width", 18, 34, (Math.abs(leftJaw.x) + Math.abs(rightJaw.x)) / 2, Math.abs(defaultJaw.x) * headScale)}
+      ${renderCenteredHeadRange("턱선 높이", "head-jaw-height", 32, 52, (leftJaw.y + rightJaw.y) / 2, skullLocalY(defaultJaw.y))}
+      ${renderCenteredHeadRange("턱끝 전방", "head-chin-depth", 28, 52, chin.z - head.z, defaultChin.z * headScale)}
       <h3>두개골 접속</h3>
       ${renderCenteredHeadRange("접촉 방향 폭", "head-skull-attach-width", 0, skullAttachWidthLimit, (Math.abs(leftSkullAttach.x) + Math.abs(rightSkullAttach.x)) / 2, DEFAULT_FACE_SKULL_JAW_ATTACH_WIDTH * headScale)}
       ${renderCenteredHeadRange("접촉 방향 높이", "head-skull-attach-height", -skullAttachHeightReach - faceFrameY + (headCenterOffsetY ?? 0), skullAttachHeightReach - faceFrameY + (headCenterOffsetY ?? 0), (leftSkullAttach.y + rightSkullAttach.y) / 2, skullLocalY(DEFAULT_FACE_SKULL_JAW_ATTACH_HEIGHT))}
       ${renderCenteredHeadRange("접촉 방향 전방", "head-skull-attach-depth", -skullAttachDepthLimit, skullAttachDepthLimit, skullAttachDepth, DEFAULT_FACE_SKULL_JAW_ATTACH_DEPTH * headScale)}
       <h3>코</h3>
-      ${renderCenteredHeadRange("비근 높이", "head-nasal-root-height", -nasalRootReach - faceFrameY + (headCenterOffsetY ?? 0), nasalRootReach - faceFrameY + (headCenterOffsetY ?? 0), nasalRoot.y, skullLocalY(defaultNasalRoot.y))}
-      ${renderCenteredHeadRange("코끝 높이", "head-nose-height", -5, 35, noseTip.y, skullLocalY(defaultNoseTip.y))}
-      ${renderCenteredHeadRange("코끝 전방", "head-nose-depth", 35, 80, noseTip.z - head.z, defaultNoseTip.z * headScale)}
+      ${renderCenteredHeadRange("비근 높이", "head-nasal-root-height", Math.max(-2, -nasalRootReach - faceFrameY + (headCenterOffsetY ?? 0)), Math.min(20, nasalRootReach - faceFrameY + (headCenterOffsetY ?? 0)), nasalRoot.y, skullLocalY(defaultNasalRoot.y))}
+      ${renderCenteredHeadRange("코끝 높이", "head-nose-height", 18, 42, noseTip.y, skullLocalY(defaultNoseTip.y))}
+      ${renderCenteredHeadRange("코끝 전방", "head-nose-depth", 46, 70, noseTip.z - head.z, defaultNoseTip.z * headScale)}
     </section>` : "";
 
   const selectionPanel = `
