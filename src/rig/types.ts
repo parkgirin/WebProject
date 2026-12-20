@@ -238,7 +238,10 @@ export interface Face {
     jointIds: [string, string, string];
     /** Existing edge faces in the same cyclic order, if the triangle shares them. */
     edgeFaceIds?: [string | undefined, string | undefined, string | undefined];
-    /** A point inside the framed volume used to select the exterior tangent plane. */
+    /** Both sides are useful for open cells; closed shells retain only the tangent facing away from their interior. */
+    tangentMode?: "both" | "exterior";
+    /** Joint whose world position lies inside the framed volume. */
+    interiorJointId?: string;
   };
   rotationTarget: FaceRotationTarget;
   color?: string;

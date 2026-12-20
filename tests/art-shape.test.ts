@@ -128,7 +128,8 @@ test("the smaller head sphere leaves the forward face frame in the side silhouet
 
   assert.equal(sphere.radius, DEFAULT_HEAD_SPHERE_RADIUS);
   assert.equal(rig.groups.some((group) => group.id === HEAD_UPPER_SHELL_GROUP_ID), false);
-  assert.equal(rig.groups.find((group) => group.id === HEAD_LOWER_FRAME_GROUP_ID)?.name, "두상 · 하관 프레임");
+  assert.equal(rig.groups.find((group) => group.id === HEAD_LOWER_FRAME_GROUP_ID)?.name, "머리");
+  assert.equal(rig.groups.some((group) => group.id === "head-lower-frame"), false);
   assert.equal(rig.joints.some((joint) => joint.id.startsWith("face-side-")), false);
   assert.equal(rig.joints.some((joint) => joint.id === "face-profile-forehead"), false);
   assert.equal(frame.groupId, HEAD_LOWER_FRAME_GROUP_ID);
@@ -148,7 +149,7 @@ test("the smaller head sphere leaves the forward face frame in the side silhouet
 
   assert.equal(sphere.radius, DEFAULT_HEAD_SPHERE_RADIUS);
   assert.equal(rig.groups.find((group) => group.id === HEAD_UPPER_SHELL_GROUP_ID)?.name, "두상 · 상단 껍질");
-  assert.equal(rig.groups.find((group) => group.id === HEAD_LOWER_FRAME_GROUP_ID)?.name, "두상 · 하관 프레임");
+  assert.equal(rig.groups.find((group) => group.id === HEAD_LOWER_FRAME_GROUP_ID)?.name, "머리");
   assert.equal(rig.joints.find((joint) => joint.id === "face-profile-forehead")?.groupId,
     HEAD_UPPER_SHELL_GROUP_ID);
   assert.equal(rig.joints.find((joint) => joint.id === "face-front-chin")?.groupId,
@@ -280,18 +281,22 @@ test("the front face frame extends the sphere into a symmetric jaw silhouette", 
   assert.deepEqual(rig.faces.find((face) => face.id === "face-profile-left-cheek-fill")?.frameTriangle, {
     jointIds: ["face-profile-nasal-root", "face-front-chin", "face-front-left-cheek"],
     edgeFaceIds: ["face-profile-fill-edge-2", undefined, undefined],
+    tangentMode: "exterior", interiorJointId: "head",
   });
   assert.deepEqual(rig.faces.find((face) => face.id === "face-profile-left-jaw-fill")?.frameTriangle, {
     jointIds: ["face-front-left-cheek", "face-front-chin", "face-front-left-jaw"],
     edgeFaceIds: ["face-profile-left-cheek-fill-edge-1", "face-jaw-chin-fill-edge-2", undefined],
+    tangentMode: "exterior", interiorJointId: "head",
   });
   assert.deepEqual(rig.faces.find((face) => face.id === "face-profile-right-cheek-fill")?.frameTriangle, {
     jointIds: ["face-profile-nasal-root", "face-front-right-cheek", "face-front-chin"],
     edgeFaceIds: [undefined, undefined, "face-profile-fill-edge-2"],
+    tangentMode: "exterior", interiorJointId: "head",
   });
   assert.deepEqual(rig.faces.find((face) => face.id === "face-profile-right-jaw-fill")?.frameTriangle, {
     jointIds: ["face-front-right-cheek", "face-front-right-jaw", "face-front-chin"],
     edgeFaceIds: [undefined, "face-jaw-chin-fill-edge-1", "face-profile-right-cheek-fill-edge-1"],
+    tangentMode: "exterior", interiorJointId: "head",
   });
   assert.equal(rig.faces.filter((face) => face.frameTriangle
     && face.id.startsWith("face-profile-") && face.id.includes("cheek-fill")).length, 2);
@@ -337,10 +342,12 @@ test("the front face frame extends the sphere into a symmetric jaw silhouette", 
   assert.deepEqual(rig.faces.find((face) => face.id === "face-front-left-skull-cheek-fill")?.frameTriangle, {
     jointIds: ["face-front-left-skull-attach", "face-front-left-cheek", "face-front-left-jaw"],
     edgeFaceIds: ["face-front-left-skull-cheek", "face-profile-left-jaw-fill-edge-2", "face-front-left-skull-jaw"],
+    tangentMode: "exterior", interiorJointId: "head",
   });
   assert.deepEqual(rig.faces.find((face) => face.id === "face-front-right-skull-cheek-fill")?.frameTriangle, {
     jointIds: ["face-front-right-skull-attach", "face-front-right-cheek", "face-front-right-jaw"],
     edgeFaceIds: ["face-front-right-skull-cheek", "face-profile-right-jaw-fill-edge-0", "face-front-right-skull-jaw"],
+    tangentMode: "exterior", interiorJointId: "head",
   });
   return;
 
@@ -523,7 +530,30 @@ test("one authored nose frame keeps both derived tangent surfaces through opposi
     });
     assert.match(host.innerHTML, /data-render-surface="face:face-profile-fill:positive"/);
     assert.match(host.innerHTML, /data-render-surface="face:face-profile-fill:negative"/);
+    for (const faceId of [
+      "face-profile-left-cheek-fill", "face-profile-right-cheek-fill",
+      "face-profile-left-jaw-fill", "face-profile-right-jaw-fill",
+    ]) {
+      assert.match(host.innerHTML, new RegExp(`data-render-surface="face:${faceId}:single"`));
+      assert.doesNotMatch(host.innerHTML, new RegExp(`data-render-surface="face:${faceId}:(?:positive|negative)"`));
+    }
   }
+});
+
+test("connected frame faces clip plane crossings after matching their shared-tube tangents", () => {
+  const rig = createDefaultRig();
+  rig.worldRotation = { x: 0, y: -40, z: 0 };
+  const host = { innerHTML: "" } as SVGSVGElement;
+  renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, {
+    outlinesVisible: true, masksEnabled: true, selectedFaceId: null, selectedTarget: "joint",
+    inspectorTab: "selection", editBodyProportions: false, activeTool: "select",
+    paintColor: "#dca27b", paintPaletteId: null,
+  });
+
+  assert.match(host.innerHTML, /data-adjacent-frame-clipped/);
+  assert.doesNotMatch(host.innerHTML, /data-shared-tangent-overlap/);
+  assert.doesNotMatch(host.innerHTML, /data-overlapping-frame-edge/);
+  assert.doesNotMatch(host.innerHTML, /data-continuous-frame-edge/);
 });
 
 test("the head workspace exposes symmetric cheek, jaw, and nose controls", () => {
@@ -1129,6 +1159,65 @@ test("legacy source layers migrate and the layer panel groups actual surface pri
   assert.match(element.innerHTML, new RegExp(`data-item-shape-visible="${polygonId}"[^>]*aria-label="${polygonId} 면 활성화"(?![^>]* checked)`));
   assert.doesNotMatch(element.innerHTML, /data-element-layer="(?:joints|axes|shapes)"|<strong>(?:관절 레이어|축 가이드 레이어|연결 면 레이어|도형 레이어)<\/strong>/);
   assert.doesNotMatch(element.innerHTML, /data-(?:joint|face|shape)-layer|통합 출력 순서|동일 깊이 우선순위|최종 \d+/);
+});
+
+test("the layer panel can filter sphere, tube, and face items to one selected group", () => {
+  const state = new RigState(createDefaultRig());
+  const element = {
+    innerHTML: "",
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  } as unknown as HTMLElement;
+  const viewState = {
+    outlinesVisible: false, selectedFaceId: "left-upper-arm",
+    selectedShapeId: null, selectedShapeIds: [], selectedTarget: "face",
+    inspectorTab: "layers", layerGroupFilterId: "left-arm",
+    editBodyProportions: false, moveSelectedIndividually: false,
+    activeTool: "select", paintColor: "#000000", paintPaletteId: null,
+  } as EditorViewState;
+
+  renderInspector(element, state, { jointId: "left-elbow", axisId: null, jointIds: ["left-elbow"] }, () => {}, viewState, () => {});
+
+  assert.match(element.innerHTML, /data-layer-group-filter[^]*<option value="left-arm" selected>/);
+  assert.match(element.innerHTML, /data-stack-joint="left-shoulder"/);
+  assert.match(element.innerHTML, /data-stack-joint="left-elbow"/);
+  assert.match(element.innerHTML, /data-stack-face="left-upper-arm"/);
+  assert.doesNotMatch(element.innerHTML, /data-stack-joint="right-shoulder"/);
+  assert.doesNotMatch(element.innerHTML, /data-stack-face="right-upper-arm"/);
+  assert.doesNotMatch(element.innerHTML, /data-stack-shape="head-base"/);
+});
+
+test("the unified head group lists its output frame spheres", () => {
+  const rig = createDefaultRig();
+  rig.groups.push({ id: "head-lower-frame", name: "두상 · 하관 프레임", visible: true, order: 41 });
+  rig.joints.find((joint) => joint.id === "face-front-left-cheek")!.groupId = "head-lower-frame";
+  rig.faces.find((face) => face.groupId === "head" && face.id !== "neck")!.groupId = "head-lower-frame";
+  const state = new RigState(rig);
+  const element = {
+    innerHTML: "",
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  } as unknown as HTMLElement;
+  const viewState = {
+    outlinesVisible: false, selectedFaceId: "torso",
+    selectedShapeId: null, selectedShapeIds: [], selectedTarget: "face",
+    inspectorTab: "layers", layerGroupFilterId: "head",
+    editBodyProportions: false, moveSelectedIndividually: false,
+    activeTool: "select", paintColor: "#000000", paintPaletteId: null,
+  } as EditorViewState;
+
+  renderInspector(element, state, { jointId: "head", axisId: null, jointIds: ["head"] }, () => {}, viewState, () => {});
+
+  assert.equal(state.rig.groups.filter((group) => group.id === "head").length, 1);
+  assert.equal(state.rig.groups.some((group) => group.id === "head-lower-frame"), false);
+  for (const id of [
+    "face-profile-nasal-root", "face-profile-nose-tip", "face-front-left-cheek",
+    "face-front-right-cheek", "face-front-left-jaw", "face-front-chin", "face-front-right-jaw",
+  ]) {
+    assert.match(element.innerHTML, new RegExp(`data-item-joint-visible="${id}"`));
+  }
+  assert.match(element.innerHTML, /data-stack-shape="head-base"/);
+  assert.doesNotMatch(element.innerHTML, /<option value="head-lower-frame"/);
 });
 
 test("inactive face and art-shape items stay out of rendered surfaces", () => {

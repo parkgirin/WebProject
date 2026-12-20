@@ -607,6 +607,8 @@ input[type="range"] { width: 100%; accent-color: #2d8ca2; }
 .layer-section { margin-top: 26px; padding-top: 22px; border-top: 1px solid #e9e5df; }
 .appearance-section { margin-top: 26px; padding-top: 22px; border-top: 1px solid #e9e5df; }
 .layer-section.is-tab-root, .appearance-section.is-tab-root { margin-top: 0; padding-top: 0; border-top: 0; }
+.layer-group-filter { margin-top: 10px; padding: 9px 10px; display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 9px; border-radius: 8px; background: #f5f3ef; color: #625c54; font-size: 10px; font-weight: 700; }
+.layer-group-filter select { min-width: 0; width: 100%; padding: 6px 7px; border: 1px solid #d9d4cd; border-radius: 7px; background: #fff; color: #3d3933; font-size: 10px; }
 .panel-intro { margin: -9px 0 16px; color: #817a71; font-size: 11px; line-height: 1.55; }
 .add-group-button { padding: 5px 8px; border: 1px solid #cfc9c0; border-radius: 7px; background: #fff; color: #514c45; font-size: 10px; font-weight: 700; cursor: pointer; }
 .add-group-button:hover { background: #f2efea; }

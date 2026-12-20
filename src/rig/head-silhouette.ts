@@ -25,7 +25,10 @@ export const DEFAULT_FACE_CHEEKBONE_RADIUS = 9;
 export const DEFAULT_FACE_CHEEKBONE_CENTER = { x: 24, y: 27, z: 32 } as const;
 export const DEFAULT_FACE_CHIN_CENTER = { x: 0, y: 54, z: 40 } as const;
 export const DEFAULT_FACE_JAW_DEPTH = 7.5;
-export const HEAD_LOWER_FRAME_GROUP_ID = "head-lower-frame";
+export const HEAD_GROUP_ID = "head";
+/** Lower-head primitives now share the ordinary head layer group. */
+export const HEAD_LOWER_FRAME_GROUP_ID = HEAD_GROUP_ID;
+const LEGACY_HEAD_LOWER_FRAME_GROUP_ID = "head-lower-frame";
 
 export const DEFAULT_FACE_PROFILE_POINTS = [
   // The nasal-root node sits just inside the cranial surface. It anchors the
@@ -247,10 +250,16 @@ function createFrameTriangle(
   groupId: string,
   layerOrder: number,
   edgeFaceIds?: [string | undefined, string | undefined, string | undefined],
+  tangentMode: "both" | "exterior" = "both",
 ): Face[] {
   const triangle: Face = {
     id,
-    frameTriangle: { jointIds, ...(edgeFaceIds ? { edgeFaceIds } : {}) },
+    frameTriangle: {
+      jointIds,
+      ...(edgeFaceIds ? { edgeFaceIds } : {}),
+      tangentMode,
+      ...(tangentMode === "exterior" ? { interiorJointId: "head" } : {}),
+    },
     rotationTarget: { type: "child", childJointId: "head" },
     groupId,
     layerOrder,
@@ -282,19 +291,19 @@ export function createDefaultFaceFrameFaces(): Face[] {
     ...createFrameTriangle("face-profile-left-cheek-fill",
       ["face-profile-nasal-root", "face-front-chin", "face-front-left-cheek"],
       HEAD_LOWER_FRAME_GROUP_ID, 34,
-      ["face-profile-fill-edge-2", undefined, undefined]),
+      ["face-profile-fill-edge-2", undefined, undefined], "exterior"),
     ...createFrameTriangle("face-profile-left-jaw-fill",
       ["face-front-left-cheek", "face-front-chin", "face-front-left-jaw"],
       HEAD_LOWER_FRAME_GROUP_ID, 34,
-      ["face-profile-left-cheek-fill-edge-1", "face-jaw-chin-fill-edge-2", undefined]),
+      ["face-profile-left-cheek-fill-edge-1", "face-jaw-chin-fill-edge-2", undefined], "exterior"),
     ...createFrameTriangle("face-profile-right-cheek-fill",
       ["face-profile-nasal-root", "face-front-right-cheek", "face-front-chin"],
       HEAD_LOWER_FRAME_GROUP_ID, 34,
-      [undefined, undefined, "face-profile-fill-edge-2"]),
+      [undefined, undefined, "face-profile-fill-edge-2"], "exterior"),
     ...createFrameTriangle("face-profile-right-jaw-fill",
       ["face-front-right-cheek", "face-front-right-jaw", "face-front-chin"],
       HEAD_LOWER_FRAME_GROUP_ID, 34,
-      [undefined, "face-jaw-chin-fill-edge-1", "face-profile-right-cheek-fill-edge-1"]),
+      [undefined, "face-jaw-chin-fill-edge-1", "face-profile-right-cheek-fill-edge-1"], "exterior"),
     ...(["left", "right"] as const).map((side): Face => ({
       id: `face-front-${side}-skull-jaw`,
       cameraFacingLimb: {
@@ -326,14 +335,14 @@ export function createDefaultFaceFrameFaces(): Face[] {
     ...createFrameTriangle("face-front-left-skull-cheek-fill",
       ["face-front-left-skull-attach", "face-front-left-cheek", "face-front-left-jaw"],
       HEAD_LOWER_FRAME_GROUP_ID, 34,
-      ["face-front-left-skull-cheek", "face-profile-left-jaw-fill-edge-2", "face-front-left-skull-jaw"]),
+      ["face-front-left-skull-cheek", "face-profile-left-jaw-fill-edge-2", "face-front-left-skull-jaw"], "exterior"),
     ...createFrameTriangle("face-front-right-skull-cheek-fill",
       ["face-front-right-skull-attach", "face-front-right-cheek", "face-front-right-jaw"],
       HEAD_LOWER_FRAME_GROUP_ID, 34,
-      ["face-front-right-skull-cheek", "face-profile-right-jaw-fill-edge-0", "face-front-right-skull-jaw"]),
+      ["face-front-right-skull-cheek", "face-profile-right-jaw-fill-edge-0", "face-front-right-skull-jaw"], "exterior"),
     ...createFrameTriangle("face-jaw-chin-fill",
       ["face-front-left-jaw", "face-front-right-jaw", "face-front-chin"],
-      HEAD_LOWER_FRAME_GROUP_ID, 34),
+      HEAD_LOWER_FRAME_GROUP_ID, 34, undefined, "exterior"),
   ];
 }
 
@@ -392,6 +401,29 @@ export function createLegacySphericalHeadRenderRig(rig: Rig): Rig {
 
 /** Upgrade only the untouched stock human head; authored head proportions remain unchanged. */
 export function normalizeDefaultHeadSilhouette(rig: Rig): void {
+  const legacyHeadGroup = rig.groups.find((group) => group.id === LEGACY_HEAD_LOWER_FRAME_GROUP_ID);
+  if (legacyHeadGroup || rig.joints.some((joint) => joint.groupId === LEGACY_HEAD_LOWER_FRAME_GROUP_ID)
+    || rig.faces.some((face) => face.groupId === LEGACY_HEAD_LOWER_FRAME_GROUP_ID)
+    || (rig.artShapes ?? []).some((shape) => shape.groupId === LEGACY_HEAD_LOWER_FRAME_GROUP_ID)) {
+    if (!rig.groups.some((group) => group.id === HEAD_GROUP_ID)) {
+      rig.groups.push({
+        id: HEAD_GROUP_ID,
+        name: "머리",
+        visible: legacyHeadGroup?.visible ?? true,
+        order: legacyHeadGroup?.order ?? 40,
+      });
+    }
+    for (const joint of rig.joints) {
+      if (joint.groupId === LEGACY_HEAD_LOWER_FRAME_GROUP_ID) joint.groupId = HEAD_GROUP_ID;
+    }
+    for (const face of rig.faces) {
+      if (face.groupId === LEGACY_HEAD_LOWER_FRAME_GROUP_ID) face.groupId = HEAD_GROUP_ID;
+    }
+    for (const shape of rig.artShapes ?? []) {
+      if (shape.groupId === LEGACY_HEAD_LOWER_FRAME_GROUP_ID) shape.groupId = HEAD_GROUP_ID;
+    }
+    rig.groups = rig.groups.filter((group) => group.id !== LEGACY_HEAD_LOWER_FRAME_GROUP_ID);
+  }
   const head = rig.joints.find((joint) => joint.id === "head");
   const headShape = (rig.artShapes ?? []).find((shape) => shape.id === "head-base");
   const center = headShape?.vertices[0];
@@ -400,8 +432,8 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
     && rig.faces.some((face) => face.id === "neck");
   if (!stockHead) return;
 
-  if (!rig.groups.some((candidate) => candidate.id === HEAD_LOWER_FRAME_GROUP_ID)) {
-    rig.groups.push({ id: HEAD_LOWER_FRAME_GROUP_ID, name: "두상 · 하관 프레임", visible: true, order: 41 });
+  if (!rig.groups.some((candidate) => candidate.id === HEAD_GROUP_ID)) {
+    rig.groups.push({ id: HEAD_GROUP_ID, name: "머리", visible: true, order: 40 });
   }
   rig.groups = rig.groups.filter((group) => group.id !== "head-upper-shell");
 
@@ -729,11 +761,18 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
     const existing = rig.faces.find((candidate) => candidate.id === face.id);
     if (!existingFaceIds.has(face.id)) {
       rig.faces.push(face);
-    } else if ((face.id === "face-nose-jaw-left" || face.id === "face-nose-jaw-right")
-      && existing?.vertices.length === 3 && existing.vertices.every((vertex) => vertex.side === 1)) {
-      existing.vertices = face.vertices;
-      existing.hiddenOutlineEdges = face.hiddenOutlineEdges;
-      existing.groupId = HEAD_LOWER_FRAME_GROUP_ID;
+    } else if (existing) {
+      if (face.frameTriangle) {
+        existing.frameTriangle ??= structuredClone(face.frameTriangle);
+        existing.frameTriangle.tangentMode = face.frameTriangle.tangentMode;
+        existing.frameTriangle.interiorJointId = face.frameTriangle.interiorJointId;
+      }
+      if ((face.id === "face-nose-jaw-left" || face.id === "face-nose-jaw-right")
+        && existing.vertices.length === 3 && existing.vertices.every((vertex) => vertex.side === 1)) {
+        existing.vertices = face.vertices;
+        existing.hiddenOutlineEdges = face.hiddenOutlineEdges;
+        existing.groupId = HEAD_LOWER_FRAME_GROUP_ID;
+      }
     }
   }
   for (const face of rig.faces) {

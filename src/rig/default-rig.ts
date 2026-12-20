@@ -9,7 +9,6 @@ import {
   createDefaultFaceProfileJoints,
   DEFAULT_HEAD_VERTICAL_OFFSET,
   DEFAULT_HEAD_SPHERE_RADIUS,
-  HEAD_LOWER_FRAME_GROUP_ID,
 } from "./head-silhouette.ts";
 
 export function createDefaultRig(): Rig {
@@ -32,7 +31,6 @@ export function createDefaultRig(): Rig {
     palette: [],
     groups: [
       { id: "head", name: "머리", visible: true, order: 40 },
-      { id: HEAD_LOWER_FRAME_GROUP_ID, name: "두상 · 하관 프레임", visible: true, order: 41 },
       { id: "torso", name: "몸통", visible: true, order: 30 },
       { id: "left-arm", name: "왼팔", visible: true, order: 20 },
       { id: "right-arm", name: "오른팔", visible: true, order: 20 },

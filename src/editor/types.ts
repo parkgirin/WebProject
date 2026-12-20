@@ -32,6 +32,8 @@ export interface EditorViewState {
   lineDraft?: PolygonDraftPoint[];
   selectedTarget: "joint" | "face";
   inspectorTab: "selection" | "layers" | "color";
+  /** Optional editor-only filter for the sphere/tube/face lists in the layer panel. */
+  layerGroupFilterId?: string | null;
   /** Joint-map coordinates use either the stored rest offsets or the current pose. */
   poseNavigatorMode?: "rest" | "current";
   /** Independent joint-map Y camera rotation, restricted by the UI to 30 degree steps. */
