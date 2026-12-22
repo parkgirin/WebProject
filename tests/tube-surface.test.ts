@@ -1394,6 +1394,56 @@ test("torso connection sheets keep fixed triangle topology through a full render
   }
 });
 
+test("torso frame registration stays fixed when masks toggle across reference views", () => {
+  const torsoSurfaceIds = [
+    "joint:left-shoulder", "joint:right-shoulder", "peer-capsule:shoulder-band",
+    "shoulder-chest-tube:0", "shoulder-chest-tube:1", "shoulder-chest-surface",
+    "derived-capsule:chest-band:sphere:start", "derived-capsule:chest-band:tube",
+    "derived-capsule:chest-band:sphere:end",
+    "chest-waist-tube:0", "chest-waist-tube:1", "chest-waist-surface", "joint:waist",
+    "waist-hip-tube:0", "waist-hip-tube:1", "waist-hip-surface",
+    "joint:left-hip", "joint:right-hip", "peer-capsule:hip-band",
+  ];
+  const surfaceSourceGeometry = (markup: string, surfaceId: string) => {
+    const start = markup.indexOf(`data-render-surface="${surfaceId}"`);
+    assert.ok(start >= 0, `missing torso surface ${surfaceId}`);
+    const end = markup.indexOf("</g>", start);
+    assert.ok(end > start, `unterminated torso surface ${surfaceId}`);
+    return [...markup.slice(start, end).matchAll(/\s(?:points|cx|cy|r|d)="([^"]*)"/g)]
+      .map((match) => match[0]);
+  };
+  const render = (viewYRotation: number, masksEnabled: boolean) => {
+    const rig = createDefaultRig();
+    rig.perspectiveEnabled = false;
+    rig.viewYRotation = viewYRotation;
+    const host = { innerHTML: "" } as SVGSVGElement;
+    const viewState: EditorViewState = {
+      outlinesVisible: true, hideSameJointEdges: true, masksEnabled,
+      selectedFaceId: null, selectedTarget: "joint", inspectorTab: "selection",
+      editBodyProportions: false, activeTool: "select", paintColor: "#dca27b", paintPaletteId: null,
+    };
+    renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
+    const outputIds = [...host.innerHTML.matchAll(/data-render-surface="([^"]+)"/g)].map((match) => match[1]);
+    assert.equal(new Set(outputIds).size, outputIds.length);
+    return {
+      markup: host.innerHTML,
+      geometry: new Map(torsoSurfaceIds.map((surfaceId) => (
+        [surfaceId, surfaceSourceGeometry(host.innerHTML, surfaceId)]
+      ))),
+    };
+  };
+
+  for (const angle of [0, 90, -120]) {
+    const source = render(angle, false);
+    const composited = render(angle, true);
+    assert.deepEqual(composited.geometry, source.geometry, `torso registration changed at ${angle}°`);
+    assert.doesNotMatch(source.markup, /data-render-surface="(?:shoulder-chest|chest-waist|waist-hip)-surface:coverage"/);
+    for (const surfaceId of ["shoulder-chest-surface", "chest-waist-surface", "waist-hip-surface"]) {
+      assert.match(composited.markup, new RegExp(`data-render-surface="${surfaceId}:coverage"`));
+    }
+  }
+});
+
 test("straight torso keeps its narrowed shoulder connection centered through a Y-axis turn", () => {
   const rig = createDefaultRig();
   rig.perspectiveEnabled = false;

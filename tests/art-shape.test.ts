@@ -556,6 +556,60 @@ test("connected frame faces clip plane crossings after matching their shared-tub
   assert.doesNotMatch(host.innerHTML, /data-continuous-frame-edge/);
 });
 
+test("direct tangent wedges and hidden-joint bridge fills use registered polygon surfaces", () => {
+  const rig = createDefaultRig();
+  rig.joints.push({
+    id: "bridge-node", groupId: "torso", parentJointId: "scene-root",
+    x: 0, y: -120, z: 0, localRotation: 0, radius: 10, axes: [],
+    renderOrder: 12, guideVisible: false, bodyVisible: false,
+  });
+  rig.faces.push(
+    {
+      id: "bridge-left", cameraFacingLimb: { startJointId: "bridge-node", endJointId: "left-shoulder" },
+      rotationTarget: { type: "child", childJointId: "left-shoulder" },
+      groupId: "torso", layerOrder: 12, vertices: [], orderOffset: 0,
+    },
+    {
+      id: "bridge-right", cameraFacingLimb: { startJointId: "bridge-node", endJointId: "right-shoulder" },
+      rotationTarget: { type: "child", childJointId: "right-shoulder" },
+      groupId: "torso", layerOrder: 12, vertices: [], orderOffset: 0,
+    },
+    {
+      id: "test-sphere-tangent",
+      sphereTangent: { shapeId: "head-base", jointId: "left-wrist", side: "left", fill: "wedge" },
+      rotationTarget: { type: "child", childJointId: "left-wrist" },
+      groupId: "head", layerOrder: 32, vertices: [], orderOffset: 0,
+    },
+  );
+  const host = { innerHTML: "" } as SVGSVGElement;
+  renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, {
+    outlinesVisible: true, masksEnabled: false, selectedFaceId: null, selectedTarget: "joint",
+    inspectorTab: "selection", editBodyProportions: false, activeTool: "select",
+    paintColor: "#dca27b", paintPaletteId: null,
+  });
+
+  assert.match(host.innerHTML, /data-render-surface="bridge:bridge-node"[^>]*data-render-primitive="face"/);
+  assert.match(host.innerHTML, /data-registered-bridge/);
+  assert.match(host.innerHTML, /data-render-surface="face:test-sphere-tangent"[^>]*data-render-primitive="face"/);
+  assert.match(host.innerHTML, /data-registered-sphere-tangent/);
+});
+
+test("joint outline masks reuse registered surface ids for their existing occluder relations", () => {
+  const rig = createDefaultRig();
+  const host = { innerHTML: "" } as SVGSVGElement;
+  renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, {
+    outlinesVisible: true, masksEnabled: true, selectedFaceId: null, selectedTarget: "joint",
+    inspectorTab: "selection", editBodyProportions: false, activeTool: "select",
+    paintColor: "#dca27b", paintPaletteId: null,
+  });
+
+  const elbowMask = host.innerHTML.match(
+    /<mask[^>]*data-outline-mask-joint-id="left-elbow"[^>]*>([\s\S]*?)<\/mask>/,
+  )?.[1] ?? "";
+  assert.match(elbowMask, /data-mask-surface-id="face:left-upper-arm"[^>]*data-mask-face-id="left-upper-arm"/);
+  assert.match(elbowMask, /data-mask-surface-id="face:left-lower-arm"[^>]*data-mask-face-id="left-lower-arm"/);
+});
+
 test("the head workspace exposes symmetric cheek, jaw, and nose controls", () => {
   const state = new RigState(createDefaultRig());
   const element = {
