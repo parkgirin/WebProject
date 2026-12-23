@@ -1,6 +1,6 @@
 import type { ArtCompositeMode, ArtShape, ArtShapeVertex, Face, Rig } from "../rig/types.ts";
 import { getArtShapeVertexPoint, getAxisPoint, getAxisWorldAngle, getCameraBasis, getCameraFacingFaceSurface, getCameraZ, getCommonSphereTangentPlane, getCommonSphereTangentPlanes, getFacePoints, getJointParentWorldTransform, getJointViewRadius, getJointWorldTransform, getPeerGroupPivot, getProjectedCircleConnectionSurface, getProjectedTubeGeometry, getProjectionScale, projectPoint, projectSphereCircle, type Point, type Point3, type ProjectedCircle, type ProjectedTubeGeometry } from "../rig/geometry.ts";
-import { boundsOf, boundsOverlap, polygonDepthAt, renderPrimitiveOf, sphereDepthAt, surfaceDepthRange, tubeCapDepthAt, tubeCoordinatesAt, tubeDepthAt, vectorGraphicElementOf, type CapsuleSurfaceSet, type PolygonRenderSurface, type RenderSurface, type SphereRenderSurface, type TubeRenderSurface } from "../rig/surface-geometry.ts";
+import { boundsOf, boundsOverlap, renderPrimitiveOf, surfaceDepthAt, surfaceDepthRange, vectorGraphicElementOf, type CapsuleSurfaceSet, type PolygonRenderSurface, type RenderSurface, type SphereRenderSurface, type TubeRenderSurface } from "../rig/surface-geometry.ts";
 import type { EditorSelection, EditorViewState } from "./types.ts";
 import { createLegacySphericalHeadRenderRig } from "../rig/head-silhouette.ts";
 
@@ -328,6 +328,7 @@ export function renderSvgEditor(
     occluders: readonly Point[][],
     unionPolygons?: readonly Point[][],
     depthOccluders: readonly { points: Point[]; hidesAt: (point: Point) => boolean }[] = [],
+    continuousSeamPolygons: readonly Point[][] = [],
   ): string => {
     const dx = end.x - start.x;
     const dy = end.y - start.y;
@@ -392,6 +393,12 @@ export function renderSvgEditor(
       const second = sorted[index + 1];
       if (second - first < 1e-7) continue;
       const midpoint = pointAt((first + second) / 2);
+      // A frame patch and its authored boundary tube are the same continuous
+      // surface even when projection places both fills on one side of their
+      // tangent.  Topology therefore removes the shared segment before the
+      // two-sided 2D-union test.
+      if (continuousSeamPolygons.some((polygon) => polygon.some((point, edgeIndex) =>
+        pointOnSegment(midpoint, point, polygon[(edgeIndex + 1) % polygon.length])))) continue;
       if (unionPolygons) {
         // A shared edge is internal only when both of its sides remain within
         // the filled union.  Merely touching another polygon must not erase a
@@ -420,10 +427,6 @@ export function renderSvgEditor(
     points: Point[];
     sharedEndpointIds: string[];
   }> = [];
-  // Registered pieces of the shoulder-to-chest capsule chain.  They are
-  // filled independently for local depth masking, then receive one outer
-  // contour so no component seam is exported as an anatomical line.
-  const torsoCapsuleChainSurfaces: Array<{ id: string; points: Point[] }> = [];
   let torsoRectangleGuide: {
     faceId: string;
     corners: [Point, Point, Point, Point];
@@ -593,9 +596,7 @@ export function renderSvgEditor(
   };
   const visibleJoints = rig.joints
     .filter((joint) => showSphereLayer && joint.bodyVisible && isGroupVisible(rig, joint.groupId));
-  const continuousFrameFaces = rig.faces.filter((face) =>
-    (face.proceduralSurface === "torso" || face.proceduralSurface === "waist-hip")
-    && face.proceduralConnection);
+  const continuousFrameFaces = rig.faces.filter((face) => face.proceduralConnection && faceVisible(face));
   const continuousFramePeerGroupIds = new Set(continuousFrameFaces.flatMap((face) => {
     const connection = face.proceduralConnection!;
     return [connection.start, connection.end].flatMap((section) =>
@@ -626,8 +627,7 @@ export function renderSvgEditor(
         ...(replacesSourceFace && group.sourceFaceId ? [group.sourceFaceId] : []),
       ];
     }));
-  const faceDefinitions = rig.faces.filter((face) => face.proceduralSurface !== "torso"
-    && face.proceduralSurface !== "waist-hip"
+  const faceDefinitions = rig.faces.filter((face) => !face.proceduralConnection
     && !virtualCapsuleFaceIds.has(face.id)
     && faceVisible(face)
     && ((face.cameraFacingLimb || face.sphereTangent) ? showTubeLayer : showFaceLayer)
@@ -749,6 +749,44 @@ export function renderSvgEditor(
   );
   const frameSurfaceEntries = visibleFaces.filter((entry) => entry.face.frameTriangle);
   const frameFaces = [...new Map(frameSurfaceEntries.map((entry) => [entry.face.id, entry.face])).values()];
+  const visibleSurfaceIdsByFaceId = new Map<string, string[]>();
+  for (const entry of visibleFaces) {
+    const ids = visibleSurfaceIdsByFaceId.get(entry.face.id) ?? [];
+    if (!ids.includes(entry.surfaceId)) ids.push(entry.surfaceId);
+    visibleSurfaceIdsByFaceId.set(entry.face.id, ids);
+  }
+  // Frame topology, not projected overlap, defines which tube is the
+  // continuous boundary of which tangent patch.  Store the relationship in
+  // both directions so masking and final contour generation use the same
+  // contract.
+  const continuousFrameAdjacency = new Map<string, Set<string>>();
+  const addContinuousFrameAdjacency = (first: string, second: string) => {
+    if (first === second) return;
+    const firstLinks = continuousFrameAdjacency.get(first) ?? new Set<string>();
+    const secondLinks = continuousFrameAdjacency.get(second) ?? new Set<string>();
+    firstLinks.add(second);
+    secondLinks.add(first);
+    continuousFrameAdjacency.set(first, firstLinks);
+    continuousFrameAdjacency.set(second, secondLinks);
+  };
+  for (const entry of frameSurfaceEntries) {
+    const triangle = entry.face.frameTriangle!;
+    triangle.jointIds.forEach((startJointId, index) => {
+      const endJointId = triangle.jointIds[(index + 1) % triangle.jointIds.length];
+      const explicitEdgeId = triangle.edgeFaceIds?.[index];
+      const edgeFace = explicitEdgeId
+        ? faceDefinitions.find((candidate) => candidate.id === explicitEdgeId)
+        : faceDefinitions.find((candidate) => {
+          const edge = candidate.cameraFacingLimb;
+          return Boolean(edge && ((edge.startJointId === startJointId && edge.endJointId === endJointId)
+            || (edge.startJointId === endJointId && edge.endJointId === startJointId)));
+        });
+      if (!edgeFace) return;
+      for (const edgeSurfaceId of visibleSurfaceIdsByFaceId.get(edgeFace.id) ?? []) {
+        addContinuousFrameAdjacency(entry.surfaceId, edgeSurfaceId);
+      }
+    });
+  }
   const contactDistanceSquared = (first: Point3, second: Point3) => (
     (first.x - second.x) ** 2 + (first.y - second.y) ** 2 + (first.z - second.z) ** 2
   );
@@ -1162,7 +1200,7 @@ export function renderSvgEditor(
       const radial = Math.abs(cross * 2 - 1);
       const tubeDepth = startDepth + (endDepth - startDepth) * t
         + tubeRadius * Math.sqrt(Math.max(0, 1 - radial * radial));
-      return connectedSpheres.some((surface) => (sphereDepthAt(surface, point) ?? Number.NEGATIVE_INFINITY)
+      return connectedSpheres.some((surface) => (surfaceDepthAt(surface, point) ?? Number.NEGATIVE_INFINITY)
         > tubeDepth + 1e-5);
     };
     for (let step = 0; step <= longitudinalSteps; step += 1) {
@@ -1218,8 +1256,6 @@ export function renderSvgEditor(
     // and outline data calculated above.
   }
   type TubeSurface = TubeRenderSurface & {
-    /** Stable key used by the SVG item and its depth-occlusion mask. */
-    maskKey: string;
     /** Render-stack data is deliberately independent from a legacy Face. */
     label: string;
     /** Present only for a structural peer capsule submitted to this pass. */
@@ -1308,7 +1344,6 @@ export function renderSvgEditor(
         },
         groupId,
         order,
-        maskKey: `derived-capsule:${id}:tube`,
         label: `derived-capsule:${id}:tube`,
       },
       tubeVisible,
@@ -1328,7 +1363,6 @@ export function renderSvgEditor(
     id: string;
     sourceKind: "face" | "peer-group";
     surfaceId: string;
-    maskKey: string;
     label: string;
     startJointId: string;
     endJointId: string;
@@ -1343,7 +1377,6 @@ export function renderSvgEditor(
     const tube: TubeSurface = {
       kind: "tube",
       id: options.surfaceId,
-      maskKey: options.maskKey,
       label: options.label,
       points: options.geometry.side,
       jointIds: [options.startJointId, options.endJointId],
@@ -1398,7 +1431,6 @@ export function renderSvgEditor(
       id: `face:${face.id}`,
       sourceKind: "face",
       surfaceId: `face:${face.id}`,
-      maskKey: face.id,
       label: face.id,
       startJointId: jointIds[0],
       endJointId: jointIds[1],
@@ -1429,7 +1461,7 @@ export function renderSvgEditor(
       const startDepth = getCameraZ(rig, resolved[0].point, resolved[0].depth);
       const endDepth = getCameraZ(rig, resolved[1].point, resolved[1].depth);
       registerSurface({
-        kind: "tube", id: `shape:${shape.id}`, maskKey: `shape:${shape.id}`, label: `shape:${shape.id}`,
+        kind: "tube", id: `shape:${shape.id}`, label: `shape:${shape.id}`,
         points: side, jointIds: [`shape:${shape.id}:start`, `shape:${shape.id}:end`],
         groupId: shape.groupId, order: shape.layerOrder,
         startDepth, endDepth,
@@ -1496,7 +1528,7 @@ export function renderSvgEditor(
     const geometry = getProjectedTubeGeometry(rig, start, end, startRadius, endRadius);
     if (!geometry) return null;
     const surface: TubeSurface = {
-      kind: "tube", id, maskKey: id, label: id,
+      kind: "tube", id, label: id,
       points: geometry.side,
       jointIds: [`${id}:start`, `${id}:end`],
       endpointIds,
@@ -1542,7 +1574,6 @@ export function renderSvgEditor(
         id: `peer-capsule:${group.id}`,
         sourceKind: "peer-group",
         surfaceId: `peer-capsule:${group.id}`,
-        maskKey: group.id,
         label: `peer-capsule:${group.id}`,
         startJointId,
         endJointId,
@@ -1989,6 +2020,9 @@ export function renderSvgEditor(
     if (coverageSurfaceIds.has(target.id) || coverageSurfaceIds.has(candidate.id)) {
       return { kind: "composite-helper", depthOcclusion: false };
     }
+    if (continuousFrameAdjacency.get(target.id)?.has(candidate.id)) {
+      return { kind: "continuous", depthOcclusion: false };
+    }
     if (target.kind === "tube" && candidate.kind === "sphere") {
       if (isContinuousCapsuleEndpoint(target, candidate)) {
         return { kind: "continuous", depthOcclusion: false };
@@ -2042,6 +2076,12 @@ export function renderSvgEditor(
   );
   const tubeOcclusionMaskIds = new Map<string, string>();
   const tubeOcclusionMaskDefs: string[] = [];
+  // Mask ownership always follows the registered surface ID. `label` and the
+  // source references remain diagnostics only and never select another
+  // surface's visibility mask.
+  const tubeDiagnosticId = (surface: TubeSurface) => surface.sourceFaceId
+    ?? surface.peerGroupId
+    ?? surface.label;
   for (const target of (masksEnabled ? limbSurfaces : [])) {
     const occlusionPolygons: Array<{ faceId: string; points: Point[]; region?: "start-cap" | "end-cap" }> = [];
     const sphereCandidates = sphereSurfaces
@@ -2054,10 +2094,9 @@ export function renderSvgEditor(
         endpointCover: surface.source === "shape"
           && Boolean(surface.attachedJointId && target.jointIds.includes(surface.attachedJointId)),
         groupId: surface.groupId,
-        connectionGroupId: "shoulder-chest",
         vectorPriority: vectorPaintPriority(surface),
         order: surface.order,
-        depthAt: (point: Point) => sphereDepthAt(surface, point),
+        depthAt: (point: Point) => surfaceDepthAt(surface, point),
       }));
     // Tubes may pass through a depth-varying connection sheet (for example
     // the breast capsule across the chest surface).  Include registered
@@ -2069,7 +2108,7 @@ export function renderSvgEditor(
         id: surface.id,
         groupId: surface.groupId,
         order: surface.order,
-        depthAt: (point: Point) => polygonDepthAt(surface, point),
+        depthAt: (point: Point) => surfaceDepthAt(surface, point),
       }));
     // Opaque tube pairs are composed by the common render stack.  Each keeps
     // its full fill; the later (front) tube covers the earlier one along its
@@ -2090,12 +2129,9 @@ export function renderSvgEditor(
           groupId: candidate.groupId, order: candidate.order, depth: candidateDepth,
         }) < 0;
       };
-      const isCandidateInFront = (point: Point, t: number, cross: number) => {
-        const targetRadius = target.startRadius + (target.endRadius - target.startRadius) * t;
-        const radial = Math.abs(cross * 2 - 1);
-        const targetDepth = target.startDepth + (target.endDepth - target.startDepth) * t
-          + targetRadius * Math.sqrt(Math.max(0, 1 - radial * radial));
-        return isCandidateDepthInFront(point, targetDepth);
+      const isCandidateInFront = (point: Point) => {
+        const targetDepth = surfaceDepthAt(target, point, "tube-side");
+        return targetDepth !== null && isCandidateDepthInFront(point, targetDepth);
       };
       const longitudinalSteps = 28;
       const crossSteps = 20;
@@ -2106,7 +2142,7 @@ export function renderSvgEditor(
         const samples = Array.from({ length: crossSteps + 1 }, (_, index) => {
           const cross = index / crossSteps;
           const point = lerpPoint(edgeA, edgeB, cross);
-          return { cross, point, hidden: isCandidateInFront(point, t, cross) };
+          return { cross, point, hidden: isCandidateInFront(point) };
         });
         const hiddenIndexes = samples.flatMap((sample, index) => sample.hidden ? [index] : []);
         if (!hiddenIndexes.length) {
@@ -2119,7 +2155,7 @@ export function renderSvgEditor(
           for (let iteration = 0; iteration < 7; iteration += 1) {
             const middle = (outsideCross + insideCross) / 2;
             const point = lerpPoint(edgeA, edgeB, middle);
-            if (isCandidateInFront(point, t, middle)) insideCross = middle;
+            if (isCandidateInFront(point)) insideCross = middle;
             else outsideCross = middle;
           }
           return lerpPoint(edgeA, edgeB, insideCross);
@@ -2150,7 +2186,7 @@ export function renderSvgEditor(
         const steps = 24;
         const { bounds } = cap;
         const isCapHidden = (point: Point) => {
-          const targetDepth = tubeCapDepthAt(target, capEnd, point);
+          const targetDepth = surfaceDepthAt(target, point, capEnd === "start" ? "tube-start-cap" : "tube-end-cap");
           return targetDepth !== null && isCandidateDepthInFront(point, targetDepth);
         };
         for (let yStep = 0; yStep <= steps; yStep += 1) {
@@ -2199,9 +2235,10 @@ export function renderSvgEditor(
       }
     }
     if (!occlusionPolygons.length) continue;
-    const maskId = `tube-surface-occlusion-mask-${target.maskKey}`;
-    tubeOcclusionMaskIds.set(target.maskKey, maskId);
-    tubeOcclusionMaskDefs.push(`<mask id="${escapeXml(maskId)}" data-tube-occlusion-face-id="${escapeXml(target.maskKey)}" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="4600" height="4780" mask-type="luminance">
+    const diagnosticId = tubeDiagnosticId(target);
+    const maskId = `tube-surface-occlusion-mask-${diagnosticId}`;
+    tubeOcclusionMaskIds.set(target.id, maskId);
+    tubeOcclusionMaskDefs.push(`<mask id="${escapeXml(maskId)}" data-tube-occlusion-face-id="${escapeXml(diagnosticId)}" data-surface-visibility-id="${escapeXml(target.id)}" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="4600" height="4780" mask-type="luminance">
       <rect x="-2000" y="-2000" width="4600" height="4780" fill="#fff" />
       ${occlusionPolygons.map((polygon) => `<polygon data-tube-depth-occluder="${escapeXml(polygon.faceId)}"${polygon.region ? ` data-tube-cap-occluder="${polygon.region === "start-cap" ? "start" : "end"}"` : ""} points="${polygon.points.map((point) => `${point.x},${point.y}`).join(" ")}" fill="#000" />`).join("")}
     </mask>`);
@@ -2259,10 +2296,9 @@ export function renderSvgEditor(
     for (const candidate of [...sphereCandidates, ...tubeCandidates, ...polygonCandidates]) {
       const slices: Array<{ left: Point; right: Point } | null> = [];
       const isSurfaceInFront = (point: Point) => {
-        const candidateDepth = candidate.kind === "sphere" ? sphereDepthAt(candidate, point)
-          : candidate.kind === "tube" ? tubeDepthAt(candidate, point) : polygonDepthAt(candidate, point);
+        const candidateDepth = surfaceDepthAt(candidate, point);
         if (candidateDepth === null) return false;
-        const depth = sphereDepthAt(sphere, point);
+        const depth = surfaceDepthAt(sphere, point);
         return depth !== null && candidateDepth > depth + 1e-5;
       };
       const steps = candidate.kind === "sphere" ? 16 : 24;
@@ -2343,7 +2379,7 @@ export function renderSvgEditor(
     // be keyed by the individual render surface rather than the shared source.
     const maskId = `sphere-surface-occlusion-mask-${sphere.id}`;
     sphereSurfaceOcclusionMaskIds.set(sphere.id, maskId);
-    sphereSurfaceOcclusionMaskDefs.push(`<mask id="${escapeXml(maskId)}" data-sphere-surface-occlusion-id="${escapeXml(sphere.id)}" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="4600" height="4780" mask-type="luminance">
+    sphereSurfaceOcclusionMaskDefs.push(`<mask id="${escapeXml(maskId)}" data-sphere-surface-occlusion-id="${escapeXml(sphere.id)}" data-surface-visibility-id="${escapeXml(sphere.id)}" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="4600" height="4780" mask-type="luminance">
       <rect x="-2000" y="-2000" width="4600" height="4780" fill="#fff" />
       ${polygons.map((polygon) => `<polygon data-sphere-tube-occluder="${escapeXml(polygon.id)}" points="${polygon.points.map((point) => `${point.x},${point.y}`).join(" ")}" fill="#000" />`).join("")}
     </mask>`);
@@ -2362,20 +2398,20 @@ export function renderSvgEditor(
       ...sphereSurfaces.filter((candidate) => canSurfaceOcclude(target, candidate)).map((candidate) => ({
         id: candidate.id,
         bounds: candidate.bounds,
-        depthAt: (point: Point) => sphereDepthAt(candidate, point),
+        depthAt: (point: Point) => surfaceDepthAt(candidate, point),
       })),
       ...limbSurfaces.filter((candidate) => {
         return canSurfaceOcclude(target, candidate);
       }).map((candidate) => ({
         id: candidate.id,
         bounds: candidate.bounds,
-        depthAt: (point: Point) => tubeDepthAt(candidate, point),
+        depthAt: (point: Point) => surfaceDepthAt(candidate, point),
       })),
       ...polygonSurfaces.filter((candidate) => candidate.id !== target.id
         && canSurfaceOcclude(target, candidate)).map((candidate) => ({
           id: candidate.id,
           bounds: candidate.bounds,
-          depthAt: (point: Point) => polygonDepthAt(candidate, point),
+          depthAt: (point: Point) => surfaceDepthAt(candidate, point),
         })),
     ];
     const occlusionPolygons: Array<{ id: string; points: Point[] }> = [];
@@ -2391,7 +2427,7 @@ export function renderSvgEditor(
       const columns = 28;
       const slices: Array<{ left: Point; right: Point } | null> = [];
       const isCandidateInFront = (point: Point) => {
-        const targetDepth = polygonDepthAt(target, point);
+        const targetDepth = surfaceDepthAt(target, point);
         const candidateDepth = candidate.depthAt(point);
         return targetDepth !== null && candidateDepth !== null
           && candidateDepth > targetDepth + 1e-5;
@@ -2442,7 +2478,7 @@ export function renderSvgEditor(
     if (!occlusionPolygons.length) continue;
     const maskId = `surface-occlusion-mask-${target.id}`;
     surfaceOcclusionMaskIds.set(target.id, maskId);
-    surfaceOcclusionMaskDefs.push(`<mask id="${escapeXml(maskId)}" data-surface-occlusion-id="${escapeXml(target.id)}" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="4600" height="4780" mask-type="luminance">
+    surfaceOcclusionMaskDefs.push(`<mask id="${escapeXml(maskId)}" data-surface-occlusion-id="${escapeXml(target.id)}" data-surface-visibility-id="${escapeXml(target.id)}" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="4600" height="4780" mask-type="luminance">
       <rect x="-2000" y="-2000" width="4600" height="4780" fill="#fff" />
       ${occlusionPolygons.map((polygon) => `<polygon data-surface-depth-occluder="${escapeXml(polygon.id)}" points="${polygon.points.map((point) => `${point.x},${point.y}`).join(" ")}" fill="#000" />`).join("")}
     </mask>`);
@@ -2471,8 +2507,8 @@ export function renderSvgEditor(
         // is independent, so it loses its outline only where the tube is
         // actually in front at this projected point.
         if (isContinuousCapsuleEndpoint(tube, sphere)) return true;
-        const tubeDepth = tubeDepthAt(tube, point);
-        const sphereDepth = sphereDepthAt(sphere, point);
+        const tubeDepth = surfaceDepthAt(tube, point);
+        const sphereDepth = surfaceDepthAt(sphere, point);
         return tubeDepth !== null && sphereDepth !== null && tubeDepth > sphereDepth + 1e-5;
       },
     }));
@@ -2516,6 +2552,19 @@ export function renderSvgEditor(
       id: surface.id,
     })));
   };
+  // The lower-head frame is intentionally treated as one continuous shell at
+  // this stage.  Keep only the surface actually emitted for each visible
+  // joint (profile polygon when present, otherwise its sphere), then add all
+  // rendered face-side tubes and tangent patches.  Internal feature lines
+  // will be classified and restored in a later pass.
+  const lowerHeadContinuousSurfaceIds = new Set<string>([
+    ...visibleJoints
+      .filter((joint) => joint.id.startsWith("face-profile-") || joint.id.startsWith("face-front-"))
+      .map((joint) => registeredJointProfileSurfaces.get(joint.id)?.id ?? `joint:${joint.id}`),
+    ...visibleFaces
+      .filter(({ face }) => face.id.startsWith("face-profile-") || face.id.startsWith("face-front-"))
+      .map(({ surfaceId }) => surfaceId),
+  ]);
   // A joint used as the shared end section of continuous structural sheets
   // belongs to that frame's contour. Its own circle/capsule outline would be
   // an internal seam, while its fill remains a normal registered surface.
@@ -2533,6 +2582,7 @@ export function renderSvgEditor(
       const profileGeometry = jointProfileGeometry.get(joint.id);
       const surface = requireRegisteredSurface(`joint:${joint.id}`);
       const fillSurface = registeredJointProfileSurfaces.get(joint.id) ?? surface;
+      const isContinuousLowerHeadJoint = lowerHeadContinuousSurfaceIds.has(fillSurface.id);
       const silhouette = profileGeometry?.points ?? sampleCircle({ center: world, radius }, 72);
       endpointOutlinePolygons.set(`joint:${joint.id}`, silhouette);
       const fillMarkup = emitRegisteredSurface(fillSurface, {
@@ -2541,7 +2591,8 @@ export function renderSvgEditor(
         fillAttributes: ` data-body-joint${profileGeometry?.capsule ? " data-joint-capsule" : ""} data-joint-id="${escapeXml(joint.id)}"${profileGeometry ? ` data-registered-profile-surface="${escapeXml(fillSurface.id)}"` : ""}`,
         outline: false,
       });
-      const profileOutline = profileGeometry && joint.outlineVisible !== false && !isContinuousFrameJoint
+      const profileOutline = profileGeometry && joint.outlineVisible !== false
+        && !isContinuousFrameJoint && !isContinuousLowerHeadJoint
         ? outlineMarkup(silhouette, `<polygon class="body-joint-outline" data-joint-outline data-joint-id="${escapeXml(joint.id)}" points="${silhouette.map((point) => `${point.x},${point.y}`).join(" ")}" mask="url(#joint-outline-mask-${index})" />`)
         : "";
       return {
@@ -2551,11 +2602,11 @@ export function renderSvgEditor(
         markup: `<g class="body-joint-item" data-render-surface="joint:${escapeXml(joint.id)}" data-render-primitive="point" data-vector-path="open"${sphereSurfaceOcclusionMaskIds.has(surface.id) ? ` mask="url(#${sphereSurfaceOcclusionMaskIds.get(surface.id)})"` : ""}>
           ${fillMarkup}
           ${profileOutline}
-          ${joint.outlineVisible !== false && !isContinuousFrameJoint && !profileGeometry ? outlineMarkup(
+          ${joint.outlineVisible !== false && !isContinuousFrameJoint && !isContinuousLowerHeadJoint && !profileGeometry ? outlineMarkup(
             sampleCircle({ center: world, radius }, 72),
             `<circle class="body-joint-outline" cx="${world.x}" cy="${world.y}" r="${radius}" mask="url(#joint-outline-mask-${index})" />`,
           ) : ""}
-          ${joint.outlineVisible !== false && !isContinuousFrameJoint && bendCreasePaths.has(joint.id) ? `<path class="body-joint-outline body-bend-crease" data-bend-crease-joint-id="${escapeXml(joint.id)}" d="${bendCreasePaths.get(joint.id)}" mask="url(#joint-bend-mask-${index})" />` : ""}
+          ${joint.outlineVisible !== false && !isContinuousFrameJoint && !isContinuousLowerHeadJoint && bendCreasePaths.has(joint.id) ? `<path class="body-joint-outline body-bend-crease" data-bend-crease-joint-id="${escapeXml(joint.id)}" d="${bendCreasePaths.get(joint.id)}" mask="url(#joint-bend-mask-${index})" />` : ""}
         </g>`,
       };
     });
@@ -2618,7 +2669,7 @@ export function renderSvgEditor(
       // their individual joint outlines leaves sheet corners and short seams
       // at the shoulder/hip junctions.
       torsoConnectionSurfaces.push(
-        { id: group.id, points },
+        { id: surface.id, points },
         ...(surface.endpointIds ?? []).flatMap((endpointId) => {
           const boundary = endpointOutlinePolygons.get(endpointId);
           return boundary ? [{ id: endpointId, points: boundary }] : [];
@@ -2634,14 +2685,7 @@ export function renderSvgEditor(
         });
       }
     }
-    if (group.id === "shoulder-band" || group.id === "hip-band") {
-      torsoCapsuleChainSurfaces.push(
-        { id: `${group.id}:tube`, points },
-        { id: `${group.id}:start`, points: sampleCircle(projectedJointCircle(startJointId)) },
-        { id: `${group.id}:end`, points: sampleCircle(projectedJointCircle(endJointId)) },
-      );
-    }
-    const tubeMask = tubeOcclusionMaskIds.get(surface.maskKey);
+    const tubeMask = tubeOcclusionMaskIds.get(surface.id);
     return [{
       id: `peer-capsule:${group.id}`,
       groupId,
@@ -2942,7 +2986,7 @@ export function renderSvgEditor(
         vectorPriority: vectorPaintPriority(surface),
         order: surface.order,
         depth: (surface.startDepth + surface.endDepth) / 2,
-        markup: `<g class="body-face-item torso-connection-tube" data-render-surface="${surface.id}" data-render-primitive="${renderPrimitiveOf(surface)}" data-vector-path="${vectorPathKind(surface)}"${tubeOcclusionMaskIds.has(surface.maskKey) ? ` mask="url(#${tubeOcclusionMaskIds.get(surface.maskKey)})"` : ""}>
+        markup: `<g class="body-face-item torso-connection-tube" data-render-surface="${surface.id}" data-render-primitive="${renderPrimitiveOf(surface)}" data-vector-path="${vectorPathKind(surface)}"${tubeOcclusionMaskIds.has(surface.id) ? ` mask="url(#${tubeOcclusionMaskIds.get(surface.id)})"` : ""}>
           ${emitRegisteredSurface(surface, { fill: exportColor, fillAttributes: ` data-face-id="${escapeXml(torsoFace.id)}" data-shoulder-chest-tube="${index}"`, outline: false })}
         </g>`,
       }];
@@ -2978,7 +3022,7 @@ export function renderSvgEditor(
         vectorPriority: vectorPaintPriority(surface),
         order: surface.order,
         depth: (surface.startDepth + surface.endDepth) / 2,
-        markup: `<g class="body-face-item torso-connection-tube" data-render-surface="${surface.id}" data-render-primitive="${renderPrimitiveOf(surface)}" data-vector-path="${vectorPathKind(surface)}"${tubeOcclusionMaskIds.has(surface.maskKey) ? ` mask="url(#${tubeOcclusionMaskIds.get(surface.maskKey)})"` : ""}>
+        markup: `<g class="body-face-item torso-connection-tube" data-render-surface="${surface.id}" data-render-primitive="${renderPrimitiveOf(surface)}" data-vector-path="${vectorPathKind(surface)}"${tubeOcclusionMaskIds.has(surface.id) ? ` mask="url(#${tubeOcclusionMaskIds.get(surface.id)})"` : ""}>
           ${emitRegisteredSurface(surface, { fill: exportColor, fillAttributes: ` data-face-id="${escapeXml(torsoFace.id)}" data-chest-waist-tube="${index}"`, outline: false })}
         </g>`,
       }];
@@ -3066,14 +3110,6 @@ export function renderSvgEditor(
         if (!geometry) return [];
           const renderSurfaces = requireRegisteredCapsuleSurfaceSet(section.id);
           const sectionColor = exportColor;
-          const belongsToTorsoChain = section.parentSectionId === chestSection.id;
-          if (belongsToTorsoChain) {
-            torsoCapsuleChainSurfaces.push(
-              ...(section.tubeVisible === false ? [] : [{ id: renderSurfaces.tube.id, points: renderSurfaces.tube.points }]),
-              { id: renderSurfaces.startSphere.id, points: sampleCircle({ center: renderSurfaces.startSphere.center, radius: renderSurfaces.startSphere.projectedRadius }) },
-              { id: renderSurfaces.endSphere.id, points: sampleCircle({ center: renderSurfaces.endSphere.center, radius: renderSurfaces.endSphere.projectedRadius }) },
-            );
-          }
           const tubeItem = {
             id: `derived-capsule:${section.id}:tube`,
             groupId: torsoFace.groupId,
@@ -3106,29 +3142,6 @@ export function renderSvgEditor(
           }));
           return section.tubeVisible === false ? sphereItems : [tubeItem, ...sphereItems];
       });
-    const shoulderChestSurface = registeredConnectionSurfaces.get("shoulder-chest-surface");
-    const chestWaistSurface = registeredConnectionSurfaces.get("chest-waist-surface");
-    const shoulderChestTubes = [0, 1].flatMap((index) => {
-      const tube = registeredConnectionTubes.get(`shoulder-chest-tube:${index}`);
-      return tube ? [{ id: tube.id, points: tube.points }] : [];
-    });
-    const chestWaistTubes = [0, 1].flatMap((index) => {
-      const tube = registeredConnectionTubes.get(`chest-waist-tube:${index}`);
-      return tube ? [{ id: tube.id, points: tube.points }] : [];
-    });
-    torsoCapsuleChainSurfaces.push(
-      ...shoulderChestTubes,
-      ...(shoulderChestSurface ? [{
-        id: shoulderChestSurface.id,
-        points: connectionCoveragePoints(shoulderChestSurface.id),
-      }] : []),
-      { id: "chest-band", points: hull },
-      ...chestWaistTubes,
-      ...(chestWaistSurface ? [{
-        id: chestWaistSurface.id,
-        points: connectionCoveragePoints(chestWaistSurface.id),
-      }] : []),
-    );
     const visibleChestSpheres = chestSection.visible === false ? [] : chestSphereItems;
     const visibleChestTube = chestSection.visible === false ? [] : [chestTubeItem];
     if (!rendersTorsoSurface) return [
@@ -3166,7 +3179,7 @@ export function renderSvgEditor(
         return [{
           id: tube.id, groupId: tube.groupId, order: tube.order,
           depth: (tube.startDepth + tube.endDepth) / 2,
-          markup: `<g class="body-face-item torso-connection-tube" data-render-surface="${tube.id}" data-render-primitive="${renderPrimitiveOf(tube)}" data-vector-path="${vectorPathKind(tube)}"${tubeOcclusionMaskIds.has(tube.maskKey) ? ` mask="url(#${tubeOcclusionMaskIds.get(tube.maskKey)})"` : ""}>
+          markup: `<g class="body-face-item torso-connection-tube" data-render-surface="${tube.id}" data-render-primitive="${renderPrimitiveOf(tube)}" data-vector-path="${vectorPathKind(tube)}"${tubeOcclusionMaskIds.has(tube.id) ? ` mask="url(#${tubeOcclusionMaskIds.get(tube.id)})"` : ""}>
             ${emitRegisteredSurface(tube, { fill, fillAttributes: ` data-face-id="${escapeXml(face.id)}" data-waist-hip-tube="${index}"`, outline: true })}
           </g>`,
         }];
@@ -3178,7 +3191,7 @@ export function renderSvgEditor(
       const selected = viewState.selectedTarget === "face" && viewState.selectedFaceId === face.id ? " is-selected" : "";
       const depth = surfaceDepthRange(registeredSurface).max;
       addConnectionSurfaceOccluders(registeredSurface);
-      torsoConnectionSurfaces.push({ id: "waist-hip", points: registeredSurface.points });
+      torsoConnectionSurfaces.push({ id: registeredSurface.id, points: registeredSurface.points });
       const tubeItems = [0, 1].flatMap((index) => {
         const tube = registeredConnectionTubes.get(`waist-hip-tube:${index}`);
         if (!tube) return [];
@@ -3192,19 +3205,11 @@ export function renderSvgEditor(
           vectorPriority: vectorPaintPriority(tube),
           order: tube.order,
           depth: (tube.startDepth + tube.endDepth) / 2,
-          markup: `<g class="body-face-item torso-connection-tube" data-render-surface="${tube.id}" data-render-primitive="${renderPrimitiveOf(tube)}" data-vector-path="${vectorPathKind(tube)}"${tubeOcclusionMaskIds.has(tube.maskKey) ? ` mask="url(#${tubeOcclusionMaskIds.get(tube.maskKey)})"` : ""}>
+          markup: `<g class="body-face-item torso-connection-tube" data-render-surface="${tube.id}" data-render-primitive="${renderPrimitiveOf(tube)}" data-vector-path="${vectorPathKind(tube)}"${tubeOcclusionMaskIds.has(tube.id) ? ` mask="url(#${tubeOcclusionMaskIds.get(tube.id)})"` : ""}>
             ${emitRegisteredSurface(tube, { fill: exportColor, fillClass: `body-face${selected}`, fillAttributes: ` data-face-id="${escapeXml(face.id)}" data-waist-hip-tube="${index}"`, outline: false })}
           </g>`,
         }];
       });
-      const waistHipChainTubes = [0, 1].flatMap((index) => {
-        const tube = registeredConnectionTubes.get(`waist-hip-tube:${index}`);
-        return tube ? [{ id: tube.id, points: tube.points }] : [];
-      });
-      torsoCapsuleChainSurfaces.push(
-        ...waistHipChainTubes,
-        { id: registeredSurface.id, points: connectionCoveragePoints(registeredSurface.id) },
-      );
       return [{
         id: registeredSurface.id,
         groupId: registeredSurface.groupId,
@@ -3226,7 +3231,7 @@ export function renderSvgEditor(
       return [{
         id: tube.id, groupId: tube.groupId, order: tube.order,
         depth: (tube.startDepth + tube.endDepth) / 2,
-        markup: `<g class="body-face-item torso-connection-tube" data-render-surface="${tube.id}" data-render-primitive="${renderPrimitiveOf(tube)}" data-vector-path="${vectorPathKind(tube)}"${tubeOcclusionMaskIds.has(tube.maskKey) ? ` mask="url(#${tubeOcclusionMaskIds.get(tube.maskKey)})"` : ""}>
+        markup: `<g class="body-face-item torso-connection-tube" data-render-surface="${tube.id}" data-render-primitive="${renderPrimitiveOf(tube)}" data-vector-path="${vectorPathKind(tube)}"${tubeOcclusionMaskIds.has(tube.id) ? ` mask="url(#${tubeOcclusionMaskIds.get(tube.id)})"` : ""}>
           ${emitRegisteredSurface(tube, { fill, fillAttributes: ` data-face-id="${escapeXml(face.id)}" data-waist-hip-tube="${index}"`, outline: true })}
         </g>`,
       }];
@@ -3264,7 +3269,7 @@ export function renderSvgEditor(
       };
       if (!canSurfaceOcclude(target, registeredCandidate) || !canOcclude(target, polygon)) continue;
       const candidateIsInFront = (point: Point, targetDepth: number) => {
-        const candidateDepth = polygonDepthAt(polygon, point);
+        const candidateDepth = surfaceDepthAt(polygon, point);
         if (candidateDepth === null) return false;
         const difference = candidateDepth - targetDepth;
         if (Math.abs(difference) > 1e-5) return difference > 0;
@@ -3277,12 +3282,9 @@ export function renderSvgEditor(
       const sideSlices: Array<{ left: Point; right: Point } | null> = [];
       const longitudinalSteps = 28;
       const crossSteps = 20;
-      const sideHidden = (point: Point, amount: number, cross: number) => {
-        const radius = target.startRadius + (target.endRadius - target.startRadius) * amount;
-        const radial = Math.abs(cross * 2 - 1);
-        const depth = target.startDepth + (target.endDepth - target.startDepth) * amount
-          + radius * Math.sqrt(Math.max(0, 1 - radial * radial));
-        return candidateIsInFront(point, depth);
+      const sideHidden = (point: Point) => {
+        const depth = surfaceDepthAt(target, point, "tube-side");
+        return depth !== null && candidateIsInFront(point, depth);
       };
       for (let step = 0; step <= longitudinalSteps; step += 1) {
         const amount = step / longitudinalSteps;
@@ -3291,7 +3293,7 @@ export function renderSvgEditor(
         const samples = Array.from({ length: crossSteps + 1 }, (_, index) => {
           const cross = index / crossSteps;
           const point = lerpPoint(edgeA, edgeB, cross);
-          return { cross, point, hidden: sideHidden(point, amount, cross) };
+          return { cross, point, hidden: sideHidden(point) };
         });
         const hiddenIndexes = samples.flatMap((sample, index) => sample.hidden ? [index] : []);
         if (!hiddenIndexes.length) {
@@ -3304,7 +3306,7 @@ export function renderSvgEditor(
           for (let iteration = 0; iteration < 7; iteration += 1) {
             const middle = (outsideCross + insideCross) / 2;
             const point = lerpPoint(edgeA, edgeB, middle);
-            if (sideHidden(point, amount, middle)) insideCross = middle;
+            if (sideHidden(point)) insideCross = middle;
             else outsideCross = middle;
           }
           return lerpPoint(edgeA, edgeB, insideCross);
@@ -3334,7 +3336,7 @@ export function renderSvgEditor(
         const capSlices: Array<{ left: Point; right: Point } | null> = [];
         const capSteps = 24;
         const capHidden = (point: Point) => {
-          const depth = tubeCapDepthAt(target, capEnd, point);
+          const depth = surfaceDepthAt(target, point, capEnd === "start" ? "tube-start-cap" : "tube-end-cap");
           return depth !== null && candidateIsInFront(point, depth);
         };
         for (let yStep = 0; yStep <= capSteps; yStep += 1) {
@@ -3372,9 +3374,10 @@ export function renderSvgEditor(
       }
     }
     if (!occlusionPolygons.length) continue;
-    const maskId = `polygon-tube-occlusion-mask-${target.maskKey}`;
-    polygonTubeOcclusionMaskIds.set(target.maskKey, maskId);
-    polygonTubeOcclusionMaskDefs.push(`<mask id="${escapeXml(maskId)}" data-polygon-tube-occlusion-face-id="${escapeXml(target.maskKey)}" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="4600" height="4780" mask-type="luminance">
+    const diagnosticId = tubeDiagnosticId(target);
+    const maskId = `polygon-tube-occlusion-mask-${diagnosticId}`;
+    polygonTubeOcclusionMaskIds.set(target.id, maskId);
+    polygonTubeOcclusionMaskDefs.push(`<mask id="${escapeXml(maskId)}" data-polygon-tube-occlusion-face-id="${escapeXml(diagnosticId)}" data-surface-visibility-id="${escapeXml(target.id)}" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="4600" height="4780" mask-type="luminance">
       <rect x="-2000" y="-2000" width="4600" height="4780" fill="#fff" />
       ${occlusionPolygons.map((polygon) => `<polygon data-polygon-depth-occluder="${escapeXml(polygon.id)}"${polygon.region ? ` data-tube-cap-occluder="${polygon.region === "start-cap" ? "start" : "end"}"` : ""} points="${polygon.points.map((point) => `${point.x},${point.y}`).join(" ")}" fill="#000" />`).join("")}
     </mask>`);
@@ -3392,7 +3395,7 @@ export function renderSvgEditor(
         ?? requireRegisteredSurface(surfaceId)
       : requireRegisteredSurface(surfaceId);
     const hasConnectedTubeOutline = surface.kind === "tube" && connectedTubeOutlinePaths.has(surface.id);
-    const outlinePath = face.frameTriangle ? "" : surface.kind === "tube"
+    const outlinePath = face.frameTriangle || lowerHeadContinuousSurfaceIds.has(surface.id) ? "" : surface.kind === "tube"
       ? hasConnectedTubeOutline
         ? connectedTubeOutlinePaths.get(surface.id) ?? ""
         : connectionOutlinePath(surface.points, "limb")
@@ -3409,11 +3412,11 @@ export function renderSvgEditor(
           return `M ${point.x} ${point.y} L ${nextPoint.x} ${nextPoint.y}`;
         }).filter(Boolean).join(" ");
     const outlineMarkup = !outlinePath ? "" : `<path class="body-face-outline"${hasConnectedTubeOutline ? " data-connected-sphere-tube-outline" : ""} data-face-outline-id="${escapeXml(face.id)}" d="${outlinePath}"${connectedSphereOutlineMaskIds.has(face.id) ? ` mask="url(#${connectedSphereOutlineMaskIds.get(face.id)})"` : ""} />`;
-    const polygonMask = polygonTubeOcclusionMaskIds.get(face.id);
+    const polygonMask = polygonTubeOcclusionMaskIds.get(surface.id);
     const fill = resolveColor(rig, face.color, face.paletteId);
     const fillClass = `body-face${viewState.selectedTarget === "face" && face.id === viewState.selectedFaceId ? " is-selected" : ""}`;
     const fillAttributes = ` data-face-id="${escapeXml(face.id)}"${frameSurfaceSide ? ` data-frame-surface-side="${frameSurfaceSide}"` : ""}${frameClipped ? " data-adjacent-frame-clipped" : ""}${parentChildCapsule ? ` data-peer-capsule data-peer-group-id="${escapeXml(parentChildCapsule.id)}"` : ""}`;
-    const tubeMarkup = `<g${tubeOcclusionMaskIds.has(face.id) ? ` mask="url(#${tubeOcclusionMaskIds.get(face.id)})"` : ""}>
+    const tubeMarkup = `<g${tubeOcclusionMaskIds.has(surface.id) ? ` mask="url(#${tubeOcclusionMaskIds.get(surface.id)})"` : ""}>
       ${emitRegisteredSurface(surface, {
         fill, fillClass, fillAttributes,
         outline: false,
@@ -3421,7 +3424,7 @@ export function renderSvgEditor(
       })}
       ${outlineMarkup}
     </g>`;
-    const capMarkup = surface.kind !== "tube" ? "" : `<g${tubeOcclusionMaskIds.has(face.id) ? ` mask="url(#${tubeOcclusionMaskIds.get(face.id)})"` : ""}>
+    const capMarkup = surface.kind !== "tube" ? "" : `<g${tubeOcclusionMaskIds.has(surface.id) ? ` mask="url(#${tubeOcclusionMaskIds.get(surface.id)})"` : ""}>
       ${emitRegisteredSurface(surface, { fill, fillClass, fillAttributes, outline: false, tubeParts: "caps" })}
     </g>`;
     return {
@@ -3435,58 +3438,37 @@ export function renderSvgEditor(
     };
   });
 
-  const torsoOutlineDepth = (() => {
-    const depths = rig.joints.filter((joint) => joint.groupId === "torso")
-      .map((joint) => renderedDepthOf(joint.id));
-    return depths.reduce((sum, depth) => sum + depth, 0) / Math.max(1, depths.length);
-  })();
-  // Experiment: do not add a torso-only capsule-chain silhouette.  Surface
-  // fills and their local depth masks remain unchanged; this exposes which
-  // boundaries the registered-surface pipeline emits on its own.
-  const torsoCapsuleChainOutlineItems = (() => {
-    return [];
-    /*
-    const neck = limbSurfaces.find((surface) => surface.maskKey === "neck");
-    if (neck) torsoCapsuleChainSurfaces.push({ id: neck.id, points: neck.points });
-    sphereSurfaces
-      .filter((surface) => surface.attachedJointId === "head" || surface.sourceId === "head")
-      .forEach((surface) => torsoCapsuleChainSurfaces.push({
-        id: surface.id,
-        points: sampleCircle({ center: surface.center, radius: surface.projectedRadius }),
-      }));
-    if (torsoCapsuleChainSurfaces.length < 2) return [];
-    const path = torsoCapsuleChainSurfaces.flatMap((surface) => surface.points.map((point, index) => {
-      const next = surface.points[(index + 1) % surface.points.length];
-      return exposedSegmentPath(point, next, torsoCapsuleChainSurfaces
-        .filter((candidate) => candidate !== surface)
-        .map((candidate) => candidate.points));
-    })).filter(Boolean).join(" ");
-    if (!path) return [];
-    return [{
-      id: "capsule-chain:shoulder-chest:outline",
-      groupId: "torso",
-      order: 1000,
-      depth: torsoOutlineDepth,
-      markup: `<path class="body-face-outline" data-capsule-chain-outline="shoulder-chest" d="${path}" />`,
-    }];
-    */
-  })();
-
   // A connected frame is composed from several independently registered
   // depth surfaces. They keep their own fills and masks, but a shared edge is
   // not an anatomical boundary: draw only the union's exposed contour.
-  const torsoConnectionOutlineItems = (() => {
-    if (torsoConnectionSurfaces.length < 2) return [];
-    const framePolygons = torsoConnectionSurfaces.map((surface) => surface.points);
-    const frameSurfaceIds = new Set(torsoConnectionSurfaces.map((surface) => surface.id));
+  const buildContinuousFrameOutlineItem = (
+    componentId: string,
+    componentSurfaces: ReadonlyArray<{ id: string; points: Point[] }>,
+  ) => {
+    if (componentSurfaces.length < 2) return [];
+    const framePolygons = componentSurfaces.map((surface) => surface.points);
+    const frameSurfaceIds = new Set(componentSurfaces.map((surface) => surface.id));
+    const continuousSeamPairCount = [...frameSurfaceIds].reduce((count, surfaceId) => (
+      count + [...(continuousFrameAdjacency.get(surfaceId) ?? [])]
+        .filter((adjacentId) => frameSurfaceIds.has(adjacentId) && surfaceId < adjacentId).length
+    ), 0);
+    const frameOwners = [...frameSurfaceIds].flatMap((surfaceId) => {
+      const surface = registeredSurfaces.get(surfaceId);
+      return surface ? [surface] : [];
+    });
+    const frameDepths = frameOwners.map((surface) => {
+      const range = surfaceDepthRange(surface);
+      return (range.min + range.max) / 2;
+    });
+    const frameDepth = frameDepths.reduce((sum, depth) => sum + depth, 0) / Math.max(1, frameDepths.length);
+    const frameGroupId = frameOwners.find((surface) => surface.groupId)?.groupId;
+    const frameOrder = Math.max(0, ...frameOwners.map((surface) => surface.order)) + 1;
     const outlinePolygon = (surface: RenderSurface): Point[] => {
       if (surface.kind === "sphere") return sampleCircle({ center: surface.center, radius: surface.projectedRadius }, 72);
       return surface.points;
     };
     const depthAt = (surface: RenderSurface, point: Point): number | null => {
-      if (surface.kind === "sphere") return sphereDepthAt(surface, point);
-      if (surface.kind === "tube") return tubeDepthAt(surface, point);
-      return polygonDepthAt(surface, point);
+      return surfaceDepthAt(surface, point);
     };
     // The continuous frame owns its shared seams, but every other registered
     // surface can still cover a visible segment.  Use the same local-depth
@@ -3497,14 +3479,18 @@ export function renderSvgEditor(
         && !coverageSurfaceIds.has(candidate.id)
         && !auxiliarySurfaceIds.has(candidate.id))
       .map((surface) => ({ surface, points: outlinePolygon(surface) }));
-    const path = torsoConnectionSurfaces.flatMap((surface) => surface.points.map((point, index) => {
+    const path = componentSurfaces.flatMap((surface) => surface.points.map((point, index) => {
       const next = surface.points[(index + 1) % surface.points.length];
+      const owner = registeredSurfaces.get(surface.id);
       // External tubes may remove only the arc of the structural endpoint
       // sphere they actually share. Their projected overlap with torso sheets
       // and other frame surfaces is ordinary paint/depth overlap and never a
       // reason to delete those surfaces' authored silhouette.
       const endpointOccluders = torsoConnectionOutlineOccluders
         .filter((occluder) => occluder.sharedEndpointIds.includes(surface.id));
+      const eligibleExternalOccluders = masksEnabled && owner
+        ? externalOccluders.filter((candidate) => surfaceRelation(owner, candidate.surface).depthOcclusion)
+        : [];
       const depthOccluders: Array<{ points: Point[]; hidesAt: (point: Point) => boolean }> = [
         ...endpointOccluders.map((occluder) => ({
           points: occluder.points,
@@ -3512,11 +3498,10 @@ export function renderSvgEditor(
           // Their internal arc is topological, not a camera-depth boundary.
           hidesAt: (_point: Point): boolean => true,
         })),
-        ...externalOccluders.map((candidate) => ({
+        ...eligibleExternalOccluders.map((candidate) => ({
           points: candidate.points,
           hidesAt: (sample: Point) => {
-            const owner = registeredSurfaces.get(surface.id);
-            const ownerDepth = owner ? depthAt(owner, sample) : torsoOutlineDepth;
+            const ownerDepth = owner ? depthAt(owner, sample) : frameDepth;
             const candidateDepth = depthAt(candidate.surface, sample);
             if (candidateDepth === null || ownerDepth === null) return false;
             if (Math.abs(candidateDepth - ownerDepth) > 1e-5) return candidateDepth > ownerDepth;
@@ -3528,23 +3513,45 @@ export function renderSvgEditor(
           },
         })),
       ];
-      return exposedSegmentPath(point, next, torsoConnectionSurfaces
+      const continuousSeamPolygons = [...(continuousFrameAdjacency.get(surface.id) ?? [])]
+        .flatMap((adjacentSurfaceId) => componentSurfaces
+          .filter((candidate) => candidate.id === adjacentSurfaceId)
+          .map((candidate) => candidate.points));
+      return exposedSegmentPath(point, next, componentSurfaces
         .filter((candidate) => candidate !== surface)
         .map((candidate) => candidate.points)
-        .concat(endpointOccluders.map((occluder) => occluder.points), externalOccluders.map((occluder) => occluder.points)),
-      framePolygons, depthOccluders);
+        .concat(endpointOccluders.map((occluder) => occluder.points), eligibleExternalOccluders.map((occluder) => occluder.points)),
+      framePolygons, depthOccluders, continuousSeamPolygons);
     })).filter(Boolean).join(" ");
     if (!path) return [];
     return [{
-      id: "continuous-frame:torso:outline",
-      groupId: "torso",
-      order: 1001,
+      id: `continuous-frame:${componentId}:outline`,
+      groupId: frameGroupId,
+      order: frameOrder,
       // The final torso silhouette uses the torso's representative camera
       // depth. External limbs can therefore still paint over it when nearer.
-      depth: torsoOutlineDepth,
-      markup: `<path class="body-face-outline" data-continuity-outline="torso-frame" d="${path}" />`,
+      depth: frameDepth,
+      markup: `<path class="body-face-outline" data-continuity-outline="${escapeXml(componentId)}" data-continuity-seam-pairs="${continuousSeamPairCount}" data-continuity-surface-ids="${escapeXml([...frameSurfaceIds].join(" "))}" d="${path}" />`,
     }];
-  })();
+  };
+  const registeredFrameBoundary = (surfaceId: string) => {
+    const surface = registeredSurfaces.get(surfaceId);
+    if (!surface) return null;
+    return {
+      id: surface.id,
+      points: surface.kind === "sphere"
+        ? sampleCircle({ center: surface.center, radius: surface.projectedRadius }, 72)
+        : surface.points,
+    };
+  };
+  const lowerHeadFrameSurfaces = [...lowerHeadContinuousSurfaceIds].flatMap((surfaceId) => {
+    const boundary = registeredFrameBoundary(surfaceId);
+    return boundary ? [boundary] : [];
+  });
+  const continuousFrameOutlineItems = [
+    ...buildContinuousFrameOutlineItem("torso-frame", torsoConnectionSurfaces),
+    ...buildContinuousFrameOutlineItem("lower-head-frame", lowerHeadFrameSurfaces),
+  ];
 
   const shapeRecords = (rig.artShapes ?? [])
     .filter((shape) => shapeVisible(shape) && showShapeLayer(shape) && isGroupVisible(rig, shape.groupId))
@@ -3865,14 +3872,12 @@ export function renderSvgEditor(
   });
 
   const applyPolygonTubeMask = <T extends { id: string; markup: string }>(item: T): T => {
-    const faceId = item.id.slice(item.id.indexOf(":") + 1);
-    const maskId = polygonTubeOcclusionMaskIds.get(faceId);
+    const maskId = polygonTubeOcclusionMaskIds.get(item.id);
     return maskId ? { ...item, markup: `<g mask="url(#${maskId})">${item.markup}</g>` } : item;
   };
   const maskedSurfaceIntersectionItems = surfaceIntersectionItems.map(applyPolygonTubeMask);
   const maskedPeerCapsuleItems = peerCapsuleItems.map((item) => {
-    const groupId = item.id.slice("peer-capsule:".length);
-    const maskId = polygonTubeOcclusionMaskIds.get(groupId);
+    const maskId = polygonTubeOcclusionMaskIds.get(item.id);
     return maskId ? { ...item, markup: `<g mask="url(#${maskId})">${item.markup}</g>` } : item;
   });
   const applyRegisteredPolygonTubeMask = <T extends { id: string; markup: string }>(item: T): T => {
@@ -3925,7 +3930,7 @@ export function renderSvgEditor(
       ...item,
       depth: frameDepth ?? jointIds.reduce((sum, jointId) => sum + renderedDepthOf(jointId), 0) / Math.max(1, jointIds.length),
     };
-  }), ...sphereTangentItems, ...maskedPeerCapsuleItems, ...connectionCoverageItems, ...maskedTorsoStripItems, ...maskedWaistHipStripItems, ...torsoCapsuleChainOutlineItems, ...torsoConnectionOutlineItems,
+  }), ...sphereTangentItems, ...maskedPeerCapsuleItems, ...connectionCoverageItems, ...maskedTorsoStripItems, ...maskedWaistHipStripItems, ...continuousFrameOutlineItems,
   ...maskedSurfaceIntersectionItems, ...shapeItems, ...bridgeItems];
   const renderedBody = bodyItems
     .sort((a, b) => compareItemStackOrder(rig, a, b) || a.id.localeCompare(b.id))

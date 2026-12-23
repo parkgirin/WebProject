@@ -540,6 +540,25 @@ test("one authored nose frame keeps both derived tangent surfaces through opposi
   }
 });
 
+test("lower-head frame uses one provisional composite outline", () => {
+  for (const angle of [-90, -51, 0, 51, 90]) {
+    const rig = createDefaultRig();
+    rig.worldRotation = { x: 0, y: angle, z: 0 };
+    const host = { innerHTML: "" } as SVGSVGElement;
+    renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, {
+      outlinesVisible: true, masksEnabled: true, selectedFaceId: null, selectedTarget: "joint",
+      inspectorTab: "selection", editBodyProportions: false, activeTool: "select",
+      paintColor: "#dca27b", paintPaletteId: null,
+    });
+
+    assert.equal((host.innerHTML.match(/data-continuity-outline="lower-head-frame"/g) ?? []).length, 1, `${angle}°`);
+    assert.match(host.innerHTML, /data-continuity-outline="lower-head-frame"[^>]*data-continuity-seam-pairs="[1-9][0-9]*"/);
+    assert.match(host.innerHTML,
+      /data-continuity-outline="lower-head-frame"[^>]*data-continuity-surface-ids="[^"]*face:face-profile-fill[^"]*"/);
+    assert.doesNotMatch(host.innerHTML, /data-face-outline-id="face-(?:profile|front)-/);
+  }
+});
+
 test("connected frame faces clip plane crossings after matching their shared-tube tangents", () => {
   const rig = createDefaultRig();
   rig.worldRotation = { x: 0, y: -40, z: 0 };

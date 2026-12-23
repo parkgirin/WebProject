@@ -286,7 +286,22 @@ export function polygonDepthAt(surface: PolygonRenderSurface, point: Point): num
   return depth;
 }
 
-export function surfaceDepthAt(surface: RenderSurface, point: Point): number | null {
-  if (surface.kind === "sphere") return sphereDepthAt(surface, point);
-  return surface.kind === "tube" ? tubeDepthAt(surface, point) : polygonDepthAt(surface, point);
+export type SurfaceDepthRegion = "surface" | "tube-side" | "tube-start-cap" | "tube-end-cap";
+
+/**
+ * Common local-depth contract used by every registered render primitive.
+ * A region selects one physical part of a tube without inventing a second
+ * surface record; non-tube primitives support only the complete surface.
+ */
+export function surfaceDepthAt(
+  surface: RenderSurface,
+  point: Point,
+  region: SurfaceDepthRegion = "surface",
+): number | null {
+  if (surface.kind === "sphere") return region === "surface" ? sphereDepthAt(surface, point) : null;
+  if (surface.kind === "polygon") return region === "surface" ? polygonDepthAt(surface, point) : null;
+  if (region === "tube-side") return tubeCoordinatesAt(surface, point)?.depth ?? null;
+  if (region === "tube-start-cap") return tubeCapDepthAt(surface, "start", point);
+  if (region === "tube-end-cap") return tubeCapDepthAt(surface, "end", point);
+  return tubeDepthAt(surface, point);
 }

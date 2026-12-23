@@ -97,10 +97,14 @@ test("tube depth includes both section surfaces beyond the side quad", () => {
 
   assert.equal(tubeCoordinatesAt(terminalTube, { x: 11, y: 0 }), null);
   assert.equal(tubeCapDepthAt(terminalTube, "start", { x: -1, y: 0 }), 2);
+  assert.equal(surfaceDepthAt(terminalTube, { x: -1, y: 0 }, "tube-start-cap"), 2);
+  assert.equal(surfaceDepthAt(terminalTube, { x: -1, y: 0 }, "tube-side"), null);
   assert.equal(tubeDepthAt(terminalTube, { x: -1, y: 0 }), 2);
   assert.equal(tubeEndCapDepthAt(terminalTube, { x: 11, y: 0 }), 4);
+  assert.equal(surfaceDepthAt(terminalTube, { x: 11, y: 0 }, "tube-end-cap"), 4);
   assert.equal(tubeDepthAt(terminalTube, { x: 11, y: 0 }), 4);
   assert.equal(tubeEndCapDepthAt(terminalTube, { x: 13, y: 0 }), null);
+  assert.equal(surfaceDepthAt(sphere, sphere.center, "tube-side"), null);
 });
 
 test("multi-joint polygons separate their outer boundary from depth patches", () => {

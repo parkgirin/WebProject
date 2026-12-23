@@ -517,6 +517,21 @@ test("the mask toggle keeps complete geometry and disables every mask applicatio
   );
 });
 
+test("mask-disabled rendering does not construct surface visibility masks", () => {
+  const host = { innerHTML: "" } as SVGSVGElement;
+  const viewState: EditorViewState = {
+    outlinesVisible: true, masksEnabled: false, selectedFaceId: null, selectedTarget: "joint",
+    inspectorTab: "selection", editBodyProportions: false, activeTool: "select", paintColor: "#dca27b",
+    paintPaletteId: null,
+  };
+
+  renderSvgEditor(host, createDefaultRig(), { jointId: null, axisId: null, jointIds: [] }, viewState);
+
+  assert.doesNotMatch(host.innerHTML, /<mask\b/);
+  assert.doesNotMatch(host.innerHTML, /data-surface-visibility-id=/);
+  assert.doesNotMatch(host.innerHTML, /data-(?:tube|sphere|polygon|surface)-depth-occluder=/);
+});
+
 test("spheres connected to tubes expose only their joined outer contour", () => {
   const state = new RigState(createDefaultRig());
   state.rotateJointsInCameraPlane(["left-wrist"], 70);
@@ -1233,6 +1248,8 @@ test("torso frame surfaces use one exposed contour without a torso-only mask", (
   assert.match(host.innerHTML, /data-render-surface="chest-waist-surface"/);
   assert.doesNotMatch(host.innerHTML, /data-render-surface="face:torso"[\s\S]*?<polygon class="body-face-outline"/);
   assert.match(host.innerHTML, /data-continuity-outline="torso-frame"/);
+  assert.match(host.innerHTML, /data-continuity-outline="torso-frame"[^>]*data-continuity-surface-ids="[^"]*shoulder-chest-surface[^"]*"/);
+  assert.equal((host.innerHTML.match(/data-continuity-outline="torso-frame"/g) ?? []).length, 1);
   assert.doesNotMatch(host.innerHTML, /data-capsule-chain-outline="shoulder-chest"/);
   assert.doesNotMatch(host.innerHTML, /torso-connection-outline-mask-/);
 });
@@ -1620,6 +1637,14 @@ test("every output element has its own surface id and capsules are registered as
 
   const ids = [...host.innerHTML.matchAll(/data-render-surface="([^"]+)"/g)].map((match) => match[1]);
   assert.equal(new Set(ids).size, ids.length, "each rendered element must expose one unique surface id");
+  const visibilityMaskOwnerIds = [...host.innerHTML.matchAll(/data-surface-visibility-id="([^"]+)"/g)]
+    .map((match) => match[1]);
+  assert.ok(visibilityMaskOwnerIds.length > 0, "masked output should expose surface-owned visibility masks");
+  for (const surfaceId of visibilityMaskOwnerIds) {
+    assert.ok(ids.includes(surfaceId), `visibility mask must belong to a rendered surface: ${surfaceId}`);
+  }
+  assert.match(host.innerHTML,
+    /data-tube-occlusion-face-id="[^"]+"[^>]*data-surface-visibility-id="[^"]+"/);
   for (const id of [
     "joint:left-shoulder", "joint:right-shoulder", "peer-capsule:shoulder-band",
     "derived-capsule:chest-band:sphere:start", "derived-capsule:chest-band:tube",
