@@ -21,8 +21,9 @@ export async function exportDrawingAsPng(
 export async function createDrawingPngBlob(
   source: SVGSVGElement,
   bounds: DrawingExportBoundsMode = "content",
+  options: { scale?: number; preserveDebugColors?: boolean } = {},
 ): Promise<Blob> {
-  const { svg, width, height } = createExportSvg(source, bounds);
+  const { svg, width, height } = createExportSvg(source, bounds, options.preserveDebugColors);
   const serialized = serializeSvg(svg);
   const svgUrl = URL.createObjectURL(
     new Blob([serialized], { type: "image/svg+xml;charset=utf-8" }),
@@ -31,8 +32,9 @@ export async function createDrawingPngBlob(
   try {
     const image = await loadImage(svgUrl);
     const canvas = document.createElement("canvas");
-    canvas.width = Math.ceil(width * DRAWING_EXPORT_SCALE);
-    canvas.height = Math.ceil(height * DRAWING_EXPORT_SCALE);
+    const scale = options.scale ?? DRAWING_EXPORT_SCALE;
+    canvas.width = Math.ceil(width * scale);
+    canvas.height = Math.ceil(height * scale);
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Canvas 2D context is unavailable");
 
@@ -85,7 +87,7 @@ export function getDrawingContentBounds(source: SVGSVGElement): DrawingExportBou
   };
 }
 
-function createExportSvg(source: SVGSVGElement, bounds: DrawingExportBoundsMode = "content"): {
+function createExportSvg(source: SVGSVGElement, bounds: DrawingExportBoundsMode = "content", preserveDebugColors = false): {
   svg: SVGSVGElement;
   width: number;
   height: number;
@@ -135,7 +137,16 @@ function createExportSvg(source: SVGSVGElement, bounds: DrawingExportBoundsMode 
     .show-outlines .body-art-line-outline { stroke: #684936; stroke-opacity: .58; }
   `;
   const exportedBody = body.cloneNode(true) as SVGGElement;
-  exportedBody.classList.remove("show-surface-debug-colors");
+  if (preserveDebugColors) {
+    style.textContent += `
+      .show-surface-debug-colors [data-render-primitive="point"] :is(.body-joint, .body-face, .body-art-shape) { fill: #4dabf7 !important; }
+      .show-surface-debug-colors [data-render-primitive="line"] :is(.body-joint, .body-face, .body-art-shape) { fill: #f6ae2d !important; }
+      .show-surface-debug-colors [data-render-primitive="face"] :is(.body-joint, .body-face, .body-art-shape) { fill: #72c472 !important; }
+      .hide-sphere-layer [data-render-primitive="point"],
+      .hide-tube-layer [data-render-primitive="line"],
+      .hide-face-layer [data-render-primitive="face"] { display: none; }
+    `;
+  } else exportedBody.classList.remove("show-surface-debug-colors");
   svg.append(style, exportedBody);
   return { svg, width, height };
 }

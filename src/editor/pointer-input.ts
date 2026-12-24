@@ -110,12 +110,6 @@ export function enablePointerInput(
     rotationPreviewActive = false;
     options.onRotationPreviewEnd?.();
   };
-  const isRigRotationInteraction = (active: Interaction) => active.type === "move-selection-constrained"
-    || active.type === "move-joint-constrained"
-    || active.type === "rotate-axis"
-    || active.type === "rotate-child"
-    || active.type === "rotate-peer"
-    || active.type === "rotate-selection";
 
   const readViewBox = (): ViewBox => {
     const box = element.viewBox.baseVal;
@@ -429,6 +423,7 @@ export function enablePointerInput(
         interaction = { type: "pending-shift-shape", shapeId, wasSelected, startX: point.x, startY: point.y,
           clientX: event.clientX, clientY: event.clientY };
       } else {
+        if (event.altKey) beginRotationPreview();
         if (!wasSelected) options.setSelectedShape?.(shapeId);
         let shapeIds = options.getSelectedShapeIds?.() ?? [shapeId];
         options.state.beginHistoryTransaction();
@@ -595,6 +590,7 @@ export function enablePointerInput(
     if (!interaction) return;
     if (interaction.type === "pending-shift-joint") {
       if (Math.hypot(event.clientX - interaction.clientX, event.clientY - interaction.clientY) < 3) return;
+      beginRotationPreview();
       const { jointId, jointIds, startX, startY } = interaction;
       const previous = options.getSelection();
       const joint = options.state.getJoint(jointId);
@@ -603,6 +599,7 @@ export function enablePointerInput(
       options.state.beginHistoryTransaction();
     } else if (interaction.type === "pending-shift-shape") {
       if (Math.hypot(event.clientX - interaction.clientX, event.clientY - interaction.clientY) < 3) return;
+      beginRotationPreview();
       const { shapeId, wasSelected, startX, startY } = interaction;
       if (!wasSelected) options.setSelectedShape?.(shapeId, undefined, true);
       const shapeIds = options.getSelectedShapeIds?.() ?? [shapeId];
@@ -636,7 +633,7 @@ export function enablePointerInput(
       return;
     }
 
-    if (isRigRotationInteraction(interaction)) beginRotationPreview();
+    if (interaction.type !== "marquee") beginRotationPreview();
 
     const screenPoint = toSvgPoint(element, event);
     if (interaction.type === "move-output-pivot") {
@@ -781,7 +778,6 @@ export function enablePointerInput(
 
   const endInteraction = (event?: PointerEvent) => {
     if (!interaction) return;
-    const wasRotationPreviewInteraction = interaction.type === "rotate-view" || isRigRotationInteraction(interaction);
     if (interaction.type === "pending-shift-joint") {
       if (event?.type === "pointerup") {
         const removedId = interaction.jointId;
@@ -809,6 +805,7 @@ export function enablePointerInput(
       const jointIds = [...selected];
       const jointId = jointIds.at(-1) ?? null;
       const axisId = jointId ? options.state.getJoint(jointId).axes[0]?.id ?? null : null;
+      beginRotationPreview();
       options.setSelection({ jointId, axisId, jointIds });
       options.setSelectedShapes?.([...selectedShapes]);
     } else if (interaction.type !== "pan") {
@@ -820,7 +817,7 @@ export function enablePointerInput(
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", endInteraction);
     window.removeEventListener("pointercancel", endInteraction);
-    if (wasRotationPreviewInteraction) endRotationPreview();
+    endRotationPreview();
   };
 
   const onWheel = (event: WheelEvent) => {

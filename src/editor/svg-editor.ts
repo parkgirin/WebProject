@@ -205,9 +205,7 @@ export function renderSvgEditor(
     );
   };
   if (viewState.rigPreviewOnly) {
-    // Rotation feedback intentionally renders the editor rig—not a cheap
-    // substitute body. It mirrors the neutral hierarchy links that connect
-    // the UI joints and avoids every body/mask/outline computation.
+    // Project the editing guides without registering or compositing surfaces.
     const previewLinks = rig.joints
       .filter((joint) => joint.guideVisible && joint.parentJointId)
       .map((joint) => {
@@ -223,6 +221,82 @@ export function renderSvgEditor(
       const joint = rig.joints.find((candidate) => candidate.id === link.id);
       if (joint?.parentJointId) previewNodes.set(joint.parentJointId, link.parent);
     }
+    const peer = rig.peerGroups.find((group) => group.id === viewState.selectedPeerGroupId);
+    const previewJointIds = new Set([...selection.jointIds, ...(peer?.jointIds ?? [])]);
+    if (previewJointIds.has("head") || previewJointIds.has("face-frame")) {
+      for (const joint of rig.joints) {
+        if (joint.parentJointId === "face-frame" && joint.bodyVisible !== false) previewJointIds.add(joint.id);
+      }
+    }
+    const previewCircles = [...previewJointIds].flatMap((id) => {
+      if (!rig.joints.some((joint) => joint.id === id)) return [];
+      return projectedJointCapsuleCircles(id) ?? [projectedJointCircle(id)];
+    });
+    const selectedJoint = rig.joints.find((joint) => joint.id === selection.jointId);
+    const axis = selectedJoint?.axes.find((candidate) => candidate.id === selection.axisId);
+    const guideLine = (first: Point, second: Point) =>
+      `<line class="rig-preview-link" x1="${first.x}" y1="${first.y}" x2="${second.x}" y2="${second.y}" />`;
+    const derivedId = viewState.selectedDerivedCapsuleId ?? peer?.derivedCapsules?.[0]?.id;
+    const derivedGuide = derivedId ? (() => {
+      const group = rig.peerGroups.find((candidate) => candidate.derivedCapsules?.some(({ id }) => id === derivedId));
+      const connection = rig.faces.find(({ proceduralConnection }) => proceduralConnection?.start.type === "peer-group"
+        && proceduralConnection.start.peerGroupId === group?.id)?.proceduralConnection;
+      if (group?.jointIds.length !== 2 || connection?.end.type !== "joint") return "";
+      const world = (id: string): Point3 => ({ ...getJointWorldTransform(rig, id), z: zOf(id) });
+      const [left, right] = group.jointIds.map(world);
+      const end = world(connection.end.jointId);
+      const midpoint = { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2, z: (left.z + right.z) / 2 };
+      const unit = (x: number, y: number, z: number): Point3 => {
+        const length = Math.hypot(x, y, z) || 1;
+        return { x: x / length, y: y / length, z: z / length };
+      };
+      const across = unit(right.x - left.x, right.y - left.y, right.z - left.z);
+      const down = unit(end.x - midpoint.x, end.y - midpoint.y, end.z - midpoint.z);
+      const depth = unit(across.y * down.z - across.z * down.y, across.z * down.x - across.x * down.z, across.x * down.y - across.y * down.x);
+      const centers = new Map<string, Point3>();
+      for (const section of group.derivedCapsules ?? []) {
+        const parent = section.parentSectionId ? centers.get(section.parentSectionId) : midpoint;
+        if (!parent) continue;
+        const { x, y, z } = section.offset;
+        const center = {
+          x: parent.x + across.x * x + down.x * y + depth.x * z,
+          y: parent.y + across.y * x + down.y * y + depth.y * z,
+          z: parent.z + across.z * x + down.z * y + depth.z * z,
+        };
+        centers.set(section.id, center);
+        if (section.id !== derivedId) continue;
+        const [first, last] = [-section.negativeDistance, section.positiveDistance].map((distance) => {
+          const point = { x: center.x + across.x * distance, y: center.y + across.y * distance };
+          return projectSphereCircle(rig, point, center.z + across.z * distance, section.radius);
+        });
+        previewCircles.push(first, last);
+        return guideLine(first.center, last.center);
+      }
+      return "";
+    })() : "";
+    const axisGuide = selectedJoint && axis ? guideLine(
+      project(getAxisPoint(rig, selectedJoint, axis, -1), selectedJoint.z),
+      project(getAxisPoint(rig, selectedJoint, axis, 1), selectedJoint.z),
+    ) : "";
+    const selectedShapeIds = new Set(viewState.selectedShapeIds ?? [viewState.selectedShapeId]);
+    const shapeGuides = (rig.artShapes ?? []).filter((shape) => selectedShapeIds.has(shape.id) && shapeVisible(shape))
+      .map((shape) => {
+        const vertices = shape.vertices.map((vertex) => artVertex(shape, vertex));
+        const points = vertices.map(({ point, depth }) => project(point, depth));
+        if (points.length === 0) return "";
+        if (shape.kind === "circle" || shape.kind === "sphere") {
+          const scale = shape.kind === "sphere"
+            ? getProjectionScale(rig, getCameraZ(rig, vertices[0].point, vertices[0].depth))
+            : 1;
+          return `<ellipse class="rig-preview-detail" cx="${points[0].x}" cy="${points[0].y}" rx="${(shape.radiusX ?? shape.radius ?? 1) * scale}" ry="${(shape.radiusY ?? shape.radius ?? 1) * scale}" />`;
+        }
+        if (shape.kind === "polygon") points.push(points[0]);
+        return `<polyline class="rig-preview-detail" points="${points.map(({ x, y }) => `${x},${y}`).join(" ")}" />`;
+      }).join("");
+    const pivot = rig.outputPivot?.mode === "manual"
+      ? rig.outputPivot.jointId && rig.joints.some((joint) => joint.id === rig.outputPivot?.jointId)
+        ? projectJoint(rig.outputPivot.jointId) : rig.outputPivot
+      : null;
     host.innerHTML = `
       <g data-layer="grid">
         ${[80, 200, 320, 440, 560, 680].map((y) => `<line x1="60" y1="${y}" x2="540" y2="${y}" />`).join("")}
@@ -231,8 +305,11 @@ export function renderSvgEditor(
       <g data-layer="rig-preview" class="rig-preview" data-rig-preview>
         ${previewLinks.map((link) => `<line class="rig-preview-link" data-rig-preview-link="${escapeXml(link.id)}" x1="${link.parent.x}" y1="${link.parent.y}" x2="${link.child.x}" y2="${link.child.y}" />`).join("")}
         ${[...previewNodes.entries()].map(([id, point]) => `<circle class="rig-preview-node" data-rig-preview-node="${escapeXml(id)}" cx="${point.x}" cy="${point.y}" r="3" />`).join("")}
+        ${previewCircles.map(({ center, radius }) => `<circle class="rig-preview-detail" cx="${center.x}" cy="${center.y}" r="${radius}" />`).join("")}
+        ${axisGuide}${shapeGuides}${derivedGuide}
+        ${pivot ? `<circle class="rig-preview-detail" cx="${pivot.x}" cy="${pivot.y}" r="6" />` : ""}
       </g>
-      <text class="rig-preview-status" x="300" y="62" text-anchor="middle">회전 중 · 표면 합성 계산 대기</text>`;
+      <text class="rig-preview-status" x="300" y="62" text-anchor="middle">조작 중 · 경량 미리보기</text>`;
     return;
   }
   const sampleCircle = (circle: ProjectedCircle, sides = 24): Point[] => Array.from({ length: sides }, (_, index) => {
@@ -338,10 +415,12 @@ export function renderSvgEditor(
     const pointOnSegment = (point: Point, first: Point, second: Point) => {
       const edgeX = second.x - first.x;
       const edgeY = second.y - first.y;
+      const edgeLengthSquared = edgeX * edgeX + edgeY * edgeY;
+      if (edgeLengthSquared < 1e-12) return Math.hypot(point.x - first.x, point.y - first.y) <= 1e-6;
       const cross = edgeX * (point.y - first.y) - edgeY * (point.x - first.x);
       if (Math.abs(cross) > 1e-6) return false;
       const dot = (point.x - first.x) * edgeX + (point.y - first.y) * edgeY;
-      return dot >= -1e-6 && dot <= edgeX * edgeX + edgeY * edgeY + 1e-6;
+      return dot >= -1e-6 && dot <= edgeLengthSquared + 1e-6;
     };
     const inside = (point: Point, polygon: readonly Point[]) => {
       for (let index = 0; index < polygon.length; index += 1) {
@@ -400,6 +479,7 @@ export function renderSvgEditor(
       if (continuousSeamPolygons.some((polygon) => polygon.some((point, edgeIndex) =>
         pointOnSegment(midpoint, point, polygon[(edgeIndex + 1) % polygon.length])))) continue;
       if (unionPolygons) {
+        if (unionPolygons.some((polygon) => strictlyInside(midpoint, polygon))) continue;
         // A shared edge is internal only when both of its sides remain within
         // the filled union.  Merely touching another polygon must not erase a
         // real silhouette segment.
@@ -2552,17 +2632,25 @@ export function renderSvgEditor(
       id: surface.id,
     })));
   };
-  // The lower-head frame is intentionally treated as one continuous shell at
-  // this stage.  Keep only the surface actually emitted for each visible
-  // joint (profile polygon when present, otherwise its sphere), then add all
-  // rendered face-side tubes and tangent patches.  Internal feature lines
-  // will be classified and restored in a later pass.
+  // Use the frame hierarchy and face references so the chin sheet and its
+  // edge tubes participate in the same contour as the cheek and nose.
+  const lowerHeadJointIds = new Set(rig.joints.some((joint) => joint.id === "face-frame") ? ["face-frame"] : []);
+  for (const jointId of lowerHeadJointIds) {
+    for (const child of rig.joints) {
+      if (child.parentJointId === jointId) lowerHeadJointIds.add(child.id);
+    }
+  }
   const lowerHeadContinuousSurfaceIds = new Set<string>([
     ...visibleJoints
-      .filter((joint) => joint.id.startsWith("face-profile-") || joint.id.startsWith("face-front-"))
+      .filter((joint) => lowerHeadJointIds.has(joint.id))
       .map((joint) => registeredJointProfileSurfaces.get(joint.id)?.id ?? `joint:${joint.id}`),
     ...visibleFaces
-      .filter(({ face }) => face.id.startsWith("face-profile-") || face.id.startsWith("face-front-"))
+      .filter(({ face }) => {
+        const jointIds = face.cameraFacingLimb
+          ? [face.cameraFacingLimb.startJointId, face.cameraFacingLimb.endJointId]
+          : face.frameTriangle?.jointIds ?? face.vertices.map((vertex) => vertex.jointId);
+        return jointIds.length > 0 && jointIds.every((jointId) => lowerHeadJointIds.has(jointId));
+      })
       .map(({ surfaceId }) => surfaceId),
   ]);
   // A joint used as the shared end section of continuous structural sheets
@@ -3553,6 +3641,96 @@ export function renderSvgEditor(
     ...buildContinuousFrameOutlineItem("lower-head-frame", lowerHeadFrameSurfaces),
   ];
 
+  const noseTipOutline = (() => {
+    if (!masksEnabled || !viewState.outlinesVisible) return "";
+    const tip = registeredSurfaces.get("joint:face-profile-nose-tip");
+    const tipJoint = visibleJoints.find(({ id }) => id === "face-profile-nose-tip");
+    if (tip?.kind !== "sphere" || !tipJoint || tipJoint.outlineVisible === false || tip.projectedRadius < 2) return "";
+    const { center, projectedRadius } = tip;
+    const root = rig.joints.find(({ id }) => id === "face-profile-nasal-root");
+    const chin = rig.joints.find(({ id }) => id === "face-front-chin");
+    const leftJaw = rig.joints.find(({ id }) => id === "face-front-left-jaw");
+    const rightJaw = rig.joints.find(({ id }) => id === "face-front-right-jaw");
+    if (!root || !chin || !leftJaw || !rightJaw) return "";
+    const directionBetween = (first: { id: string; z: number }, second: { id: string; z: number }): Point3 => {
+      const a = getJointWorldTransform(rig, first.id);
+      const b = getJointWorldTransform(rig, second.id);
+      return { x: b.x - a.x, y: b.y - a.y, z: second.z - first.z };
+    };
+    const normalize = ({ x, y, z }: Point3): Point3 | null => {
+      const length = Math.hypot(x, y, z);
+      return length > 1e-6 ? { x: x / length, y: y / length, z: z / length } : null;
+    };
+    const dot = (a: Point3, b: Point3) => a.x * b.x + a.y * b.y + a.z * b.z;
+    const cross = (a: Point3, b: Point3): Point3 => ({
+      x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x,
+    });
+    const across = normalize(directionBetween(leftJaw, rightJaw));
+    if (!across) return "";
+    const forward = normalize(cross(across, directionBetween(root, chin)));
+    if (!forward) return "";
+    const down = cross(forward, across);
+    // The nose mark has a fixed forward-and-down direction in face space.
+    // Its projection can point upward when the camera sees the underside.
+    const camera = getCameraBasis(rig);
+    const noseDirection = {
+      x: forward.x + down.x * 0.45,
+      y: forward.y + down.y * 0.45,
+      z: forward.z + down.z * 0.45,
+    };
+    const projectedX = dot(noseDirection, camera.right);
+    const projectedY = dot(noseDirection, camera.up);
+    const projectedLength = Math.hypot(projectedX, projectedY);
+    if (projectedLength < 0.04) return "";
+    const sideView = dot(across, camera.forward);
+    const candidates = [...registeredSurfaces.values()].filter((surface) => surface.id !== tip.id
+      && !coverageSurfaceIds.has(surface.id) && !auxiliarySurfaceIds.has(surface.id)
+      && boundsOverlap(surface.bounds, tip.bounds));
+    const rim = sampleCircle({ center, radius: projectedRadius }, 96);
+    if (rim.some((point) => !candidates.some((surface) => surfaceDepthAt(surface, point) !== null))) return "";
+    // Connected nose tubes and their tangent patches are part of this feature.
+    // They can support the inset stroke without acting as external occluders.
+    const occluders = candidates.filter((surface) => {
+      if (surface.kind === "tube") return !surface.endpointIds?.includes(tip.id);
+      if (surface.kind === "polygon") return !surface.jointIds.includes(tipJoint.id);
+      return true;
+    });
+    const pointAt = (angle: number, radius: number): Point => ({
+      x: center.x + Math.cos(angle) * radius,
+      y: center.y + Math.sin(angle) * radius,
+    });
+    const radius = projectedRadius * 0.78;
+    const steps = 28;
+    const arcCenter = Math.atan2(projectedY, projectedX);
+    const transition = Math.min(1, (projectedLength - 0.04) / 0.14);
+    const halfSpan = Math.PI * (0.27 - 0.15 * Math.abs(sideView)) * transition;
+    const firstAngle = arcCenter - halfSpan;
+    const step = 2 * halfSpan / steps;
+    const path: string[] = [];
+    let drawing = false;
+    for (let index = 0; index < steps; index += 1) {
+      const angle = firstAngle + step * (index + 0.5);
+      const sample = pointAt(angle, radius);
+      const depth = surfaceDepthAt(tip, sample);
+      const hidden = depth === null || occluders.some((surface) =>
+        (surfaceDepthAt(surface, sample) ?? -Infinity) > depth + 1e-5);
+      if (hidden) {
+        drawing = false;
+        continue;
+      }
+      const end = pointAt(firstAngle + step * (index + 1), radius);
+      if (!drawing) {
+        const start = pointAt(firstAngle + step * index, radius);
+        path.push(`M ${start.x} ${start.y}`);
+      }
+      path.push(`L ${end.x} ${end.y}`);
+      drawing = true;
+    }
+    return path.length
+      ? `<path class="body-face-outline" data-nose-tip-outline d="${path.join(" ")}" />`
+      : "";
+  })();
+
   const shapeRecords = (rig.artShapes ?? [])
     .filter((shape) => shapeVisible(shape) && showShapeLayer(shape) && isGroupVisible(rig, shape.groupId))
     .map((shape) => ({
@@ -3935,7 +4113,7 @@ export function renderSvgEditor(
   const renderedBody = bodyItems
     .sort((a, b) => compareItemStackOrder(rig, a, b) || a.id.localeCompare(b.id))
     .map((item) => item.markup)
-    .join("");
+    .join("") + noseTipOutline;
 
   const relationshipGuides = showJointLayer ? rig.joints
     .filter((joint) => joint.guideVisible && joint.parentJointId && isGroupVisible(rig, joint.groupId))

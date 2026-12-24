@@ -394,6 +394,7 @@ button, input { font: inherit; }
 .body-joint { stroke: none; }
 .rig-preview-link { stroke: #847f77; stroke-width: 3; stroke-opacity: .72; stroke-linecap: round; pointer-events: none; }
 .rig-preview-node { fill: #847f77; fill-opacity: .82; pointer-events: none; }
+.rig-preview-detail { fill: none; stroke: #847f77; stroke-width: 1.5; pointer-events: none; }
 .rig-preview-status { fill: #6e655c; font-size: 11px; font-weight: 700; pointer-events: none; }
 .body-joint-outline { fill: none; stroke: none; pointer-events: none; }
 .body-art-shape { stroke: none; cursor: move; }

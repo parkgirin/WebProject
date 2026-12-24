@@ -140,6 +140,7 @@ test("the smaller head sphere leaves the forward face frame in the side silhouet
     DEFAULT_FACE_NASAL_ROOT_RADIUS);
   assert.equal(rig.joints.find((joint) => joint.id === "face-profile-nasal-root")?.y,
     DEFAULT_FACE_PROFILE_POINTS[0].y);
+  assert.equal(rig.joints.find((joint) => joint.id === "face-profile-nose-tip")?.y, 35);
   assert.equal(rig.joints.some((joint) => joint.id === "face-profile-lower-attach"), false);
   assert.equal(rig.faces.some((face) => face.id === "face-profile-fill-edge-0"), true);
   assert.equal(rig.faces.some((face) => face.id === "face-profile-fill-edge-1"), true);
@@ -553,9 +554,15 @@ test("lower-head frame uses one provisional composite outline", () => {
 
     assert.equal((host.innerHTML.match(/data-continuity-outline="lower-head-frame"/g) ?? []).length, 1, `${angle}°`);
     assert.match(host.innerHTML, /data-continuity-outline="lower-head-frame"[^>]*data-continuity-seam-pairs="[1-9][0-9]*"/);
-    assert.match(host.innerHTML,
-      /data-continuity-outline="lower-head-frame"[^>]*data-continuity-surface-ids="[^"]*face:face-profile-fill[^"]*"/);
-    assert.doesNotMatch(host.innerHTML, /data-face-outline-id="face-(?:profile|front)-/);
+    const members = host.innerHTML.match(
+      /data-continuity-outline="lower-head-frame"[^>]*data-continuity-surface-ids="([^"]*)"/,
+    )?.[1].split(" ") ?? [];
+    assert.ok(members.includes("face:face-profile-fill:positive"), `${angle}° nose patch`);
+    assert.ok(members.includes("face:face-jaw-chin-fill:single"), `${angle}° chin patch`);
+    for (const edge of [0, 1, 2]) {
+      assert.ok(members.includes(`face:face-jaw-chin-fill-edge-${edge}`), `${angle}° chin edge ${edge}`);
+    }
+    assert.doesNotMatch(host.innerHTML, /data-face-outline-id="face-(?:profile|front|jaw-chin)-/);
   }
 });
 
@@ -573,6 +580,70 @@ test("connected frame faces clip plane crossings after matching their shared-tub
   assert.doesNotMatch(host.innerHTML, /data-shared-tangent-overlap/);
   assert.doesNotMatch(host.innerHTML, /data-overlapping-frame-edge/);
   assert.doesNotMatch(host.innerHTML, /data-continuous-frame-edge/);
+});
+
+test("the default nose tip moves to height 35 while custom heights are retained", () => {
+  for (const [oldHeight, expected] of [[30, 35], [33, 33]]) {
+    const rig = createDefaultRig();
+    const tip = rig.joints.find(({ id }) => id === "face-profile-nose-tip")!;
+    tip.y = oldHeight;
+    if (tip.baseOffset) tip.baseOffset.y = oldHeight;
+    assert.equal(new RigState(rig).getJoint(tip.id).y, expected);
+  }
+});
+
+test("default cheek depth is 28 and previous stock cheeks migrate symmetrically", () => {
+  for (const [oldDepth, expected] of [[32, 28], [30, 30]]) {
+    const rig = createDefaultRig();
+    const head = rig.joints.find(({ id }) => id === "head")!;
+    for (const side of ["left", "right"]) {
+      const cheek = rig.joints.find(({ id }) => id === `face-front-${side}-cheek`)!;
+      assert.equal(cheek.z - head.z, 28);
+      cheek.z = head.z + oldDepth;
+      cheek.baseZ = cheek.z;
+      if (cheek.baseOffset) cheek.baseOffset.z = oldDepth - DEFAULT_FACE_FRAME_FORWARD_OFFSET;
+    }
+    const state = new RigState(rig);
+    for (const side of ["left", "right"]) {
+      assert.equal(state.getJoint(`face-front-${side}-cheek`).z - state.getJoint("head").z, expected);
+    }
+  }
+});
+
+test("the nose-tip stroke appears only inside the silhouette and disappears behind the skull", () => {
+  const rig = createDefaultRig();
+  const render = (y: number, masksEnabled = true, x = 0) => {
+    rig.worldRotation = { x, y, z: 0 };
+    const host = { innerHTML: "" } as SVGSVGElement;
+    renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, {
+      outlinesVisible: true, masksEnabled, selectedFaceId: null, selectedTarget: "joint",
+      inspectorTab: "selection", editBodyProportions: false, activeTool: "select",
+      paintColor: "#dca27b", paintPaletteId: null,
+    });
+    const path = host.innerHTML.match(/data-nose-tip-outline d="([^"]+)"/)?.[1];
+    if (x === 35) {
+      const centerY = Number(host.innerHTML.match(/data-body-joint data-joint-id="face-profile-nose-tip" cx="[^"]+" cy="([^"]+)"/)?.[1]);
+      assert.ok(path && Number.isFinite(centerY));
+      const ys = [...path.matchAll(/[ML] \S+ (\S+)/g)].map((match) => Number(match[1]));
+      assert.ok(ys.every((value) => value < centerY), "viewing from below projects the stroke above the nose center");
+    }
+    return path;
+  };
+  const front = render(0);
+  const left = render(-26);
+  const right = render(26);
+  assert.ok(front && left && right);
+  const arcWidth = (path: string) => {
+    const xs = [...path.matchAll(/[ML] (\S+) /g)].map((match) => Number(match[1]));
+    return Math.max(...xs) - Math.min(...xs);
+  };
+  assert.ok(arcWidth(left) < arcWidth(front));
+  assert.ok(Math.abs(arcWidth(left) - arcWidth(right)) < 1e-6);
+  render(0, true, 35);
+  assert.equal(render(90), undefined);
+  assert.equal(render(-90), undefined);
+  assert.equal(render(180), undefined);
+  assert.equal(render(0, false), undefined);
 });
 
 test("direct tangent wedges and hidden-joint bridge fills use registered polygon surfaces", () => {
@@ -648,7 +719,7 @@ test("the head workspace exposes symmetric cheek, jaw, and nose controls", () =>
   assert.match(element.innerHTML, /id="head-cheek-depth"/);
   assert.match(element.innerHTML, /id="head-cheek-radius"/);
   assert.match(element.innerHTML,
-    /id="head-cheek-depth"[\s\S]*?data-centered-min="20" data-centered-max="44" data-centered-default="32"/);
+    /id="head-cheek-depth"[\s\S]*?data-centered-min="20" data-centered-max="44" data-centered-default="28"/);
   assert.match(element.innerHTML, /id="head-jaw-width"/);
   assert.match(element.innerHTML, /id="head-nose-depth"/);
   assert.match(element.innerHTML,

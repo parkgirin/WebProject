@@ -30,8 +30,10 @@ import { FILE_BODY_PRESETS, FILE_POSE_PRESETS } from "./presets/preset-catalog.t
 import { RigState } from "./rig/rig-state.ts";
 import { renderSvgEditor } from "./editor/svg-editor.ts";
 import { enablePointerInput } from "./editor/pointer-input.ts";
+import { bindRangeGesture } from "./editor/range-gesture.ts";
 import { createInspector, renderInspector } from "./editor/inspector.ts";
-import { createExportPreview, exportDrawingAsPng, exportDrawingAsSvg } from "./editor/export-image.ts";
+import { createDrawingPngBlob, createExportPreview, exportDrawingAsPng, exportDrawingAsSvg } from "./editor/export-image.ts";
+import { cachedPlaybackFrame, planCachedPlaybackFrames } from "./editor/playback-frame-cache.ts";
 import { exportPoseAnimationFrames, exportPoseAnimationSpriteSheet } from "./editor/export-animation.ts";
 import { applyRigPreset, createRigPreset, isHumanRig, parseRigPreset, type PresetParts } from "./storage/rig-preset.ts";
 import { createPoseAnimationFile, parsePoseAnimationFile } from "./storage/pose-animation.ts";
@@ -614,6 +616,13 @@ export function createApp(container: HTMLDivElement): void {
   let posePlaybackRequestId: number | null = null;
   let posePlaybackTimestamp: number | null = null;
   let posePlaybackFrameRemainder = 0;
+  type PlaybackCache = { key: string; frames: Map<number, string> };
+  let playbackCache: PlaybackCache | null = null;
+  let playbackRun: AbortController | null = null;
+  let showPlaybackFrame: (() => void) | null = null;
+  const releasePlaybackCache = (cache: PlaybackCache | null) => {
+    cache?.frames.forEach((url) => URL.revokeObjectURL(url));
+  };
   let draggedPoseKeyId: string | null = null;
   let posePresets: UserPosePreset[] = restoredWorkspace?.posePresets ?? [];
   let selectedPosePresetId = BUILTIN_BODY_REST_POSE_ID;
@@ -629,6 +638,11 @@ export function createApp(container: HTMLDivElement): void {
     return Math.max(max, match ? Number(match[1]) : 0);
   }, 0);
   const prepareRigReplacement = (rig: Rig) => {
+    playbackRun?.abort();
+    playbackRun = null;
+    showPlaybackFrame = null;
+    releasePlaybackCache(playbackCache);
+    playbackCache = null;
     posePlaybackActive = false;
     if (posePlaybackRequestId !== null) window.cancelAnimationFrame(posePlaybackRequestId);
     posePlaybackRequestId = null;
@@ -760,24 +774,27 @@ export function createApp(container: HTMLDivElement): void {
     Object.assign(state.rig, fixedOutputView);
     state.endHistoryTransaction();
   };
-  let livePreviewMode: "rig" | "surface" | null = null;
+  let livePreviewMode: "rig" | "timeline" | null = null;
+  let livePreviewFrame: number | null = null;
   const beginRigPreview = () => { livePreviewMode = "rig"; };
-  const beginSurfacePreview = () => { livePreviewMode = "surface"; };
   const endLivePreview = () => {
     if (!livePreviewMode) return;
     livePreviewMode = null;
+    if (livePreviewFrame !== null) window.cancelAnimationFrame(livePreviewFrame);
+    livePreviewFrame = null;
     render();
   };
   const render = () => {
-    if (livePreviewMode === "rig") {
-      renderSvgEditor(svg, state.rig, selection, { ...viewState, rigPreviewOnly: true });
-      return;
-    }
-    if (livePreviewMode === "surface") {
-      // Shape sliders need visible silhouette feedback, but local-depth masks
-      // are the expensive part. Rebuild the unmasked surfaces while dragging
-      // and run the complete compositor once when the gesture finishes.
-      renderSvgEditor(svg, state.rig, selection, { ...viewState, masksEnabled: false });
+    if (playbackRun) stopPosePlayback();
+    if (livePreviewMode) {
+      if (livePreviewFrame !== null) return;
+      livePreviewFrame = window.requestAnimationFrame(() => {
+        livePreviewFrame = null;
+        const rig = livePreviewMode === "timeline" && interpolationPreviewActive
+          ? applyFixedOutputView(samplePosePlayback(poseClip, poseFrame).rig, state.rig)
+          : state.rig;
+        renderSvgEditor(svg, rig, selection, { ...viewState, rigPreviewOnly: true });
+      });
       return;
     }
     if (viewState.selectedShapeId && !state.rig.artShapes?.some((shape) => shape.id === viewState.selectedShapeId)) {
@@ -948,7 +965,7 @@ export function createApp(container: HTMLDivElement): void {
     renderSvgEditor(svg, renderedRig, selection, viewState);
     if (inspector.dataset.liveRangeEditing !== "true") {
       renderInspector(inspector, state, selection, setSelection, viewState, setViewState, {
-        start: beginSurfacePreview,
+        start: beginRigPreview,
         end: endLivePreview,
       });
     }
@@ -956,6 +973,9 @@ export function createApp(container: HTMLDivElement): void {
   };
 
   const stopPosePlayback = () => {
+    playbackRun?.abort();
+    playbackRun = null;
+    showPlaybackFrame = null;
     posePlaybackActive = false;
     posePlaybackTimestamp = null;
     posePlaybackFrameRemainder = 0;
@@ -973,13 +993,13 @@ export function createApp(container: HTMLDivElement): void {
         poseFrame = next.frame;
         posePlaybackDirection = next.direction;
         selectedPoseKeyId = poseClip.keys.find((key) => key.frame === poseFrame)?.id ?? null;
-        render();
+        showPlaybackFrame?.();
       }
     }
     posePlaybackTimestamp = timestamp;
     posePlaybackRequestId = window.requestAnimationFrame(animatePosePlayback);
   };
-  const startPosePlayback = () => {
+  const startPosePlayback = async () => {
     if (poseClip.keys.length < 2) return;
     posePlaybackActive = true;
     interpolationPreviewActive = true;
@@ -995,6 +1015,72 @@ export function createApp(container: HTMLDivElement): void {
     if (playback.mode === "loop") posePlaybackDirection = 1;
     else if (poseFrame >= lastFrame) posePlaybackDirection = -1;
     render();
+    const run = new AbortController();
+    playbackRun = run;
+    const lastCachedFrame = playbackEndFrame - (playback.mode === "loop" ? 1 : 0);
+    const { frames, stride } = planCachedPlaybackFrames(firstFrame, lastCachedFrame);
+    const { x, y, width, height } = svg.viewBox.baseVal;
+    const bounds = { x, y, width, height };
+    const outputView = state.rig;
+    const renderOptions = {
+      ...viewState, selectedFaceId: "", selectedShapeId: null, selectedShapeIds: [],
+      selectedPeerGroupId: null, selectedDerivedCapsuleId: null,
+    };
+    const key = JSON.stringify([
+      poseClip, outputView.viewYRotation, outputView.perspectiveEnabled, outputView.projectionStrength,
+      bounds, renderOptions.outlinesVisible, renderOptions.masksEnabled,
+      renderOptions.surfaceDebugColorsEnabled, renderOptions.legacySphericalHeadEnabled,
+      renderOptions.extendHiddenJointFaces,
+    ]);
+    if (playbackCache?.key !== key) {
+      releasePlaybackCache(playbackCache);
+      playbackCache = null;
+    }
+    if (!playbackCache) {
+      const pending: PlaybackCache = { key, frames: new Map() };
+      const previewHost = document.createElementNS(svg.namespaceURI, "svg") as SVGSVGElement;
+      const scale = Math.min(2, 900 / width, 1100 / height);
+      try {
+        for (const frame of frames) {
+          interpolationStatus.value = `재생 준비 중 ${pending.frames.size} / ${frames.length}`;
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+          if (run.signal.aborted) return;
+          const rig = applyFixedOutputView(samplePosePlayback(poseClip, frame).rig, outputView);
+          renderSvgEditor(previewHost, rig, { jointId: null, axisId: null, jointIds: [] }, renderOptions);
+          const blob = await createDrawingPngBlob(previewHost, bounds, { scale, preserveDebugColors: true });
+          if (run.signal.aborted) return;
+          pending.frames.set(frame, URL.createObjectURL(blob));
+        }
+        playbackCache = pending;
+      } catch (error) {
+        if (!run.signal.aborted) {
+          stopPosePlayback();
+          render();
+          interpolationStatus.value = `재생 준비 실패 · ${error instanceof Error ? error.message : String(error)}`;
+        }
+        return;
+      } finally {
+        if (playbackCache !== pending) releasePlaybackCache(pending);
+      }
+    }
+    if (run.signal.aborted) return;
+    const cache = playbackCache;
+    const image = document.createElementNS("http://www.w3.org/2000/svg", "image");
+    for (const [attribute, value] of Object.entries(bounds)) image.setAttribute(attribute, String(value));
+    image.setAttribute("preserveAspectRatio", "none");
+    const grid = svg.querySelector('[data-layer="grid"]');
+    svg.replaceChildren(...(grid ? [grid, image] : [image]));
+    let shownFrame: number | null = null;
+    showPlaybackFrame = () => {
+      const frame = cachedPlaybackFrame(poseFrame, firstFrame, lastCachedFrame, stride);
+      if (shownFrame !== frame) {
+        image.setAttribute("href", cache.frames.get(frame)!);
+        shownFrame = frame;
+      }
+      interpolationFrameInput.value = String(poseFrame);
+      interpolationStatus.value = `${posePlaybackDirection === 1 ? "▶" : "◀"} ${poseFrame}f${stride > 1 ? ` · ${stride}프레임 간격 미리보기` : ""}`;
+    };
+    showPlaybackFrame();
     posePlaybackRequestId = window.requestAnimationFrame(animatePosePlayback);
   };
 
@@ -1202,12 +1288,15 @@ export function createApp(container: HTMLDivElement): void {
     applyRigSnapshot(nextKey.rig);
     render();
   });
-  interpolationFrameInput.addEventListener("input", () => {
+  bindRangeGesture(interpolationFrameInput, () => {
+    if (posePlaybackActive) stopPosePlayback();
+    livePreviewMode = "timeline";
     poseFrame = Number(interpolationFrameInput.value);
     selectedPoseKeyId = poseClip.keys.find((key) => key.frame === poseFrame)?.id ?? null;
     interpolationPreviewActive = poseClip.keys.length >= 2;
+    interpolationStatus.value = `${poseFrame}f`;
     render();
-  });
+  }, endLivePreview);
   exitInterpolationButton.addEventListener("click", () => {
     if (poseClip.keys.length === 0) return;
     const editableRig = samplePoseClip(poseClip, poseFrame).rig;
@@ -1726,24 +1815,52 @@ export function createApp(container: HTMLDivElement): void {
     posePresetStatus.textContent = `${preset.name} 삭제됨`;
     render();
   });
-  globalAxisInputs.forEach((input) => input.addEventListener("input", () => {
-    beginRigPreview();
-    if (input.dataset.historyActive !== "true") {
-      input.dataset.historyActive = "true";
-      state.beginHistoryTransaction();
-    }
-    const axis = input.dataset.globalAxis as "x" | "y" | "z";
-    const current = state.getGlobalAxisRotation(axis);
-    state.setGlobalAxisRotation(axis, input.valueAsNumber + Math.round((current - input.valueAsNumber) / 360) * 360);
-  }));
-  globalAxisInputs.forEach((input) => input.addEventListener("change", () => {
-    delete input.dataset.historyActive;
-    state.endHistoryTransaction();
-    endLivePreview();
-  }));
+  globalAxisInputs.forEach((input) => {
+    let editing = false;
+    bindRangeGesture(input, () => {
+      if (!editing) {
+        editing = true;
+        beginRigPreview();
+        state.beginHistoryTransaction();
+      }
+      const axis = input.dataset.globalAxis as "x" | "y" | "z";
+      const current = state.getGlobalAxisRotation(axis);
+      state.setGlobalAxisRotation(axis, input.valueAsNumber + Math.round((current - input.valueAsNumber) / 360) * 360);
+    }, () => {
+      editing = false;
+      state.endHistoryTransaction();
+      endLivePreview();
+    });
+  });
   globalAxisNumbers.forEach((input) => input.addEventListener("change", () => state.setGlobalAxisRotation(input.dataset.globalAxisNumber as "x" | "y" | "z", input.valueAsNumber)));
   perspectiveEnabledInput.addEventListener("change", () => state.setPerspectiveEnabled(perspectiveEnabledInput.checked));
-  projectionStrengthInput.addEventListener("input", () => state.setProjectionStrength(projectionStrengthInput.valueAsNumber));
+  let projectionPreviewFrame: number | null = null;
+  let projectionPreviewStrength: number | null = null;
+  const commitProjectionStrength = () => {
+    if (projectionPreviewStrength === null) return;
+    if (projectionPreviewFrame !== null) window.cancelAnimationFrame(projectionPreviewFrame);
+    const strength = projectionStrengthInput.valueAsNumber;
+    projectionPreviewFrame = null;
+    projectionPreviewStrength = null;
+    state.setProjectionStrength(strength);
+  };
+  bindRangeGesture(projectionStrengthInput, () => {
+    if (!Number.isFinite(projectionStrengthInput.valueAsNumber)) return;
+    if (posePlaybackActive) stopPosePlayback();
+    projectionPreviewStrength = projectionStrengthInput.valueAsNumber;
+    projectionStrengthNumber.value = projectionStrengthInput.value;
+    if (projectionPreviewFrame !== null) return;
+    projectionPreviewFrame = window.requestAnimationFrame(() => {
+      projectionPreviewFrame = null;
+      if (projectionPreviewStrength === null) return;
+      const rig = interpolationPreviewActive && poseClip.keys.length > 0
+        ? applyFixedOutputView(samplePosePlayback(poseClip, poseFrame).rig, state.rig)
+        : state.rig;
+      renderSvgEditor(svg, { ...rig, projectionStrength: projectionPreviewStrength }, selection, {
+        ...viewState, rigPreviewOnly: true,
+      });
+    });
+  }, commitProjectionStrength);
   projectionStrengthNumber.addEventListener("change", () => state.setProjectionStrength(projectionStrengthNumber.valueAsNumber));
   manualOutputPivotInput.addEventListener("change", () => {
     if (manualOutputPivotInput.checked) {

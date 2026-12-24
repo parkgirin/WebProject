@@ -12,6 +12,9 @@ import {
 } from "../rig/head-silhouette.ts";
 import type { EditorSelection, EditorViewState } from "./types.ts";
 import { COMPACT_WORKSPACE_MEDIA } from "./responsive-layout.ts";
+import { bindRangeGesture } from "./range-gesture.ts";
+
+type LivePreview = { start: () => void; end: () => void };
 
 export function createInspector(): HTMLElement {
   const element = document.createElement("aside");
@@ -26,7 +29,7 @@ export function renderInspector(
   setSelection: (selection: EditorSelection) => void,
   viewState: EditorViewState,
   setViewState: (next: Partial<EditorViewState>) => void,
-  livePreview?: { start: () => void; end: () => void },
+  livePreview?: LivePreview,
 ): void {
   const compactInspector = typeof window !== "undefined"
     && window.matchMedia?.(COMPACT_WORKSPACE_MEDIA).matches === true;
@@ -820,7 +823,7 @@ export function renderInspector(
     });
   });
   element.querySelectorAll<HTMLInputElement>("[data-chest-band]").forEach((input) => {
-    input.addEventListener("change", () => {
+    const apply = () => {
       const group = state.rig.peerGroups.find((candidate) => candidate.id === input.dataset.peerGroup);
       const chest = group?.derivedCapsules?.find((section) => section.id === "chest-band");
       if (!group || !chest || !Number.isFinite(input.valueAsNumber)) return;
@@ -832,7 +835,14 @@ export function renderInspector(
       if (input.dataset.chestBand === "gap") state.setDerivedCapsuleSection(group.id, chest.id, {
         offset: { ...chest.offset, y: input.valueAsNumber },
       });
-    });
+    };
+    if (input.type === "range") {
+      bindInspectorRange(element, state, input, () => {
+        const number = element.querySelector<HTMLInputElement>('input[type="number"][data-chest-band="gap"]');
+        if (number) number.value = input.value;
+        apply();
+      }, livePreview);
+    } else input.addEventListener("change", apply);
   });
   element.querySelectorAll<HTMLInputElement>("[data-peer-tube-visible]").forEach((input) => {
     input.addEventListener("change", () => {
@@ -871,28 +881,14 @@ export function renderInspector(
     });
   });
   element.querySelectorAll<HTMLInputElement>("[data-peer-distance-range]").forEach((input) => {
-    let editing = false;
-    const applyDistance = (finish: boolean) => {
+    bindInspectorRange(element, state, input, () => {
       const groupId = input.dataset.peerDistanceRange;
       if (!groupId) return;
-      if (!editing) {
-        state.beginHistoryTransaction();
-        editing = true;
-      }
       const numberInput = [...element.querySelectorAll<HTMLInputElement>("[data-peer-distance]")]
         .find((candidate) => candidate.dataset.peerDistance === groupId);
       if (numberInput) numberInput.value = input.valueAsNumber.toFixed(2);
       state.setPeerGroupDistance(groupId, input.valueAsNumber);
-      if (finish) {
-        state.endHistoryTransaction();
-        editing = false;
-      }
-    };
-    input.addEventListener("input", () => applyDistance(false));
-    input.addEventListener("change", () => applyDistance(true));
-    input.addEventListener("blur", () => {
-      if (editing) applyDistance(true);
-    });
+    }, livePreview);
   });
   element.querySelectorAll<HTMLInputElement>("[data-peer-capsule]").forEach((input) => {
     input.addEventListener("change", () => {
@@ -936,7 +932,7 @@ export function renderInspector(
 
   bindLiveRange(element, state, "#joint-radius", "#joint-radius-number", (value) => {
     if (joint) state.setJointRadius(joint.id, value);
-  }, false);
+  }, livePreview, false);
   const bindHeadRange = (rangeSelector: string, numberSelector: string, update: (value: number) => void) => {
     bindCenteredHeadRange(element, state, rangeSelector, numberSelector, update, livePreview);
   };
@@ -1012,11 +1008,11 @@ export function renderInspector(
   (["x", "y", "z"] as const).forEach((axis) => {
     bindLiveRange(element, state, `#joint-rotation-${axis}`, `[data-joint-rotation-number="${axis}"]`, (value) => {
       if (joint) state.setJointAxisRotation(joint.id, axis, value);
-    });
+    }, livePreview);
   });
   bindLiveRange(element, state, "#axis-angle", "#axis-angle-number", (value) => {
     if (joint && selection.axisId) state.setAxisAngle(joint.id, selection.axisId, value);
-  });
+  }, livePreview);
   element.querySelector<HTMLSelectElement>("[data-joint-axis-expansion]")?.addEventListener("change", (event) => {
     const mode = (event.target as HTMLSelectElement).value;
     if (joint && selection.axisId && (mode === "centered" || mode === "directional")) {
@@ -1147,10 +1143,7 @@ export function renderInspector(
   });
   bindLiveRange(element, state, "#face-angle", "#face-angle-number", (value) => {
     state.rotateFace(viewState.selectedFaceId, value);
-  });
-  element.querySelector<HTMLInputElement>("#face-angle-number")?.addEventListener("change", (event) => {
-    state.rotateFace(viewState.selectedFaceId, (event.target as HTMLInputElement).valueAsNumber);
-  });
+  }, livePreview);
   bodyOption?.addEventListener("change", () => {
     state.setJointsBodyVisible(selectedOptionJoints.map((candidate) => candidate.id), bodyOption.checked);
   });
@@ -1555,13 +1548,37 @@ function centeredSliderToRange(sliderValue: number, min: number, max: number, ce
   return centre + (max - centre) * (normalized - 50) / 50;
 }
 
+function bindInspectorRange(
+  element: HTMLElement,
+  state: RigState,
+  range: HTMLInputElement,
+  update: () => void,
+  preview?: LivePreview,
+): void {
+  let editing = false;
+  bindRangeGesture(range, () => {
+    if (!editing) {
+      editing = true;
+      element.dataset.liveRangeEditing = "true";
+      state.beginHistoryTransaction();
+      preview?.start();
+    }
+    update();
+  }, () => {
+    editing = false;
+    delete element.dataset.liveRangeEditing;
+    state.endHistoryTransaction();
+    preview?.end();
+  });
+}
+
 function bindCenteredHeadRange(
   element: HTMLElement,
   state: RigState,
   rangeSelector: string,
   numberSelector: string,
   update: (value: number) => void,
-  livePreview?: { start: () => void; end: () => void },
+  livePreview?: LivePreview,
 ): void {
   const range = element.querySelector<HTMLInputElement>(rangeSelector);
   const number = element.querySelector<HTMLInputElement>(numberSelector);
@@ -1571,31 +1588,11 @@ function bindCenteredHeadRange(
   const centre = Number(range.dataset.centeredDefault);
   if (![min, max, centre].every(Number.isFinite)) return;
 
-  const applyRange = (live: boolean) => {
+  bindInspectorRange(element, state, range, () => {
     const value = Math.round(centeredSliderToRange(range.valueAsNumber, min, max, centre));
-    const wasLive = element.dataset.liveRangeEditing === "true";
-    if (live) {
-      if (!wasLive) {
-        state.beginHistoryTransaction();
-        livePreview?.start();
-      }
-      element.dataset.liveRangeEditing = "true";
-    } else {
-      delete element.dataset.liveRangeEditing;
-    }
     if (number) number.value = String(value);
     update(value);
-    if (!live) {
-      state.endHistoryTransaction();
-      if (wasLive) livePreview?.end();
-    }
-  };
-
-  range.addEventListener("input", () => applyRange(true));
-  range.addEventListener("change", () => applyRange(false));
-  range.addEventListener("blur", () => {
-    if (element.dataset.liveRangeEditing === "true") applyRange(false);
-  });
+  }, livePreview);
   number?.addEventListener("change", () => {
     if (!Number.isFinite(number.valueAsNumber)) {
       number.value = String(Math.round(centeredSliderToRange(range.valueAsNumber, min, max, centre)));
@@ -1616,31 +1613,19 @@ function bindLiveRange(
   rangeSelector: string,
   numberSelector: string,
   update: (value: number) => void,
+  livePreview?: LivePreview,
   clampNumberToRange = true,
 ): void {
   const range = element.querySelector<HTMLInputElement>(rangeSelector);
   const number = element.querySelector<HTMLInputElement>(numberSelector);
   if (!range) return;
 
-  const applyValue = (live: boolean) => {
+  bindInspectorRange(element, state, range, () => {
     const value = range.valueAsNumber;
     if (!Number.isFinite(value)) return;
-    if (live) {
-      if (element.dataset.liveRangeEditing !== "true") state.beginHistoryTransaction();
-      element.dataset.liveRangeEditing = "true";
-    } else {
-      delete element.dataset.liveRangeEditing;
-    }
     if (number) number.value = value.toFixed(0);
     update(value);
-    if (!live) state.endHistoryTransaction();
-  };
-
-  range.addEventListener("input", () => applyValue(true));
-  range.addEventListener("change", () => applyValue(false));
-  range.addEventListener("blur", () => {
-    if (element.dataset.liveRangeEditing === "true") applyValue(false);
-  });
+  }, livePreview);
   number?.addEventListener("change", () => {
     if (!Number.isFinite(number.valueAsNumber)) {
       number.value = range.value;

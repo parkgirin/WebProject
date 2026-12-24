@@ -22,7 +22,7 @@ export const HEAD_UPPER_SHELL_GROUP_ID = "head-upper-shell";
 export const DEFAULT_FACE_FRONT_CHIN_RADIUS = 14;
 export const DEFAULT_FACE_JAW_RADIUS = 11;
 export const DEFAULT_FACE_CHEEKBONE_RADIUS = 9;
-export const DEFAULT_FACE_CHEEKBONE_CENTER = { x: 24, y: 27, z: 32 } as const;
+export const DEFAULT_FACE_CHEEKBONE_CENTER = { x: 24, y: 27, z: 28 } as const;
 export const DEFAULT_FACE_CHIN_CENTER = { x: 0, y: 54, z: 40 } as const;
 export const DEFAULT_FACE_JAW_DEPTH = 7.5;
 export const HEAD_GROUP_ID = "head";
@@ -34,7 +34,7 @@ export const DEFAULT_FACE_PROFILE_POINTS = [
   // The nasal-root node sits just inside the cranial surface. It anchors the
   // small nasal bridge and becomes the upper vertex of the lower-face patches.
   { id: "nasal-root", y: 8, z: 43, radius: DEFAULT_FACE_NASAL_ROOT_RADIUS },
-  { id: "nose-tip", y: 30, z: 58, radius: DEFAULT_FACE_NOSE_RADIUS },
+  { id: "nose-tip", y: 35, z: 58, radius: DEFAULT_FACE_NOSE_RADIUS },
   { id: "chin", y: DEFAULT_FACE_CHIN_CENTER.y, z: DEFAULT_FACE_CHIN_CENTER.z },
 ] as const;
 
@@ -617,16 +617,19 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
       const previousStockCheek = (existing.id === "face-front-left-cheek"
         || existing.id === "face-front-right-cheek")
         && Math.abs(Math.abs(existing.x) - 24) < 1e-9 && existing.y === 27
-        && Math.abs(existing.z - head.z - 25) < 1e-9
+        && (Math.abs(existing.z - head.z - 25) < 1e-9
+          || Math.abs(existing.z - head.z - 32) < 1e-9)
         && existing.radius === DEFAULT_FACE_CHEEKBONE_RADIUS;
       const previousStockNasalRoot = existing.id === "face-profile-nasal-root"
         && existing.x === 0 && existing.y === 5
         && Math.abs(existing.z - head.z - 43) < 1e-9
         && existing.radius === DEFAULT_FACE_NASAL_ROOT_RADIUS;
       const previousStockNoseTip = existing.id === "face-profile-nose-tip"
-        && existing.x === 0 && existing.y === 15.5
-        && Math.abs(existing.z - head.z - 61) < 1e-9
-        && existing.radius === DEFAULT_FACE_NOSE_RADIUS;
+        && existing.x === 0
+        && ((existing.y === 15.5 && Math.abs(existing.z - head.z - 61) < 1e-9
+          && existing.radius === DEFAULT_FACE_NOSE_RADIUS)
+          || (existing.y === 30 && Math.abs(existing.z - head.z - 58) < 1e-9
+            && (existing.radius === DEFAULT_FACE_NOSE_RADIUS || existing.radius === DEFAULT_FACE_PROFILE_EDGE_RADIUS)));
       const previousStockSkullAttach = (existing.id === "face-front-left-skull-attach"
         || existing.id === "face-front-right-skull-attach")
         && Math.abs(Math.abs(existing.x) - 40) < 1e-9 && existing.y === 25
@@ -712,10 +715,11 @@ export function normalizeDefaultHeadSilhouette(rig: Rig): void {
         existing.baseOffset = joint.baseOffset;
       }
       const previousStockNose = existing.id === "face-profile-nose-tip"
-        && existing.x === joint.x && existing.y === joint.y
+        && existing.x === joint.x && (existing.y === 30 || existing.y === joint.y)
         && Math.abs(existing.z - head.z - PREVIOUS_FACE_NOSE_DEPTH) < 1e-9
         && existing.radius === PREVIOUS_FACE_NOSE_RADIUS;
       if (previousStockNose) {
+        existing.y = joint.y;
         existing.z = joint.z;
         existing.baseZ = joint.baseZ;
         existing.baseOffset = joint.baseOffset;
