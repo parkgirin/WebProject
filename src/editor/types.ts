@@ -32,6 +32,7 @@ export interface EditorViewState {
   lineDraft?: PolygonDraftPoint[];
   selectedTarget: "joint" | "face";
   inspectorTab: "selection" | "layers" | "color";
+  headEditMode?: "basic" | "advanced";
   /** Optional editor-only filter for the sphere/tube/face lists in the layer panel. */
   layerGroupFilterId?: string | null;
   /** Joint-map coordinates use either the stored rest offsets or the current pose. */

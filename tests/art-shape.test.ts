@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { renderInspector } from "../src/editor/inspector.ts";
+import { getBasicHeadControls } from "../src/editor/head-basic-controls.ts";
 import { renderSvgEditor } from "../src/editor/svg-editor.ts";
 import type { EditorViewState } from "../src/editor/types.ts";
 import { createDefaultRig } from "../src/rig/default-rig.ts";
@@ -703,6 +704,12 @@ test("the head workspace exposes symmetric cheek, jaw, and nose controls", () =>
   };
   renderInspector(element, state, { jointId: null, axisId: null, jointIds: [] }, () => {}, viewState, () => {});
   assert.match(element.innerHTML, /두상 프레임/);
+  assert.match(element.innerHTML, /기본 편집/);
+  assert.equal((element.innerHTML.match(/id="head-basic-[^"]+" type="range"/g) ?? []).length, 9);
+  assert.doesNotMatch(element.innerHTML, /id="head-cheek-width"/);
+  renderInspector(element, state, { jointId: null, axisId: null, jointIds: [] }, () => {},
+    { ...viewState, headEditMode: "advanced" }, () => {});
+  assert.doesNotMatch(element.innerHTML, /id="head-basic-length"/);
   assert.match(element.innerHTML, /id="head-cheek-width"/);
   assert.match(element.innerHTML, /id="head-cheek-height"/);
   assert.match(element.innerHTML, /id="head-cheek-depth"/);
@@ -734,6 +741,51 @@ test("the head workspace exposes symmetric cheek, jaw, and nose controls", () =>
   state.setFaceFrameJointPositions({ "face-profile-nasal-root": { y: 99 } });
   assert.equal(state.getJoint("face-profile-nasal-root").y, DEFAULT_FACE_PROFILE_POINTS[0].y);
   assert.ok(validateRig(state.rig).every((error) => error !== "Upper-jaw anchor must remain inside head-base"));
+});
+
+test("basic head controls preserve valid cranial connections at both range endpoints", () => {
+  const initial = new RigState(createDefaultRig());
+  const controls = getBasicHeadControls(initial.rig);
+  assert.equal(controls.length, 9);
+  assert.equal(controls.find((control) => control.id === "skull-size")?.value, 52);
+  assert.equal(controls.find((control) => control.id === "cheek")?.value, 28);
+  assert.equal(controls.find((control) => control.id === "nose-height")?.value, 35);
+  for (const control of controls) {
+    for (const value of [control.min, control.max]) {
+      const state = new RigState(createDefaultRig());
+      const edit = control.edit(value);
+      state.setFaceFrameJointPositions(edit.positions, edit.skullRadius);
+      assert.deepEqual(validateRig(state.rig), [], control.id);
+      for (const part of ["jaw", "cheek", "skull-attach"]) {
+        const left = state.getJoint(`face-front-left-${part}`);
+        const right = state.getJoint(`face-front-right-${part}`);
+        assert.ok(Math.abs(left.x + right.x) < 1e-7, control.id);
+        assert.ok(Math.abs(left.y - right.y) < 1e-7, control.id);
+        assert.ok(Math.abs(left.z - right.z) < 1e-7, control.id);
+      }
+    }
+  }
+});
+
+test("basic head size scales edited landmarks and a slider gesture uses a stable snapshot", () => {
+  const state = new RigState(createDefaultRig());
+  state.setFaceFrameJointPositions({
+    "face-front-left-cheek": { headZ: 31 },
+    "face-front-right-cheek": { headZ: 31 },
+  });
+  const size = getBasicHeadControls(state.rig).find((control) => control.id === "skull-size")!;
+  state.beginHistoryTransaction();
+  for (const value of [60, 44, 56]) {
+    const edit = size.edit(value);
+    state.setFaceFrameJointPositions(edit.positions, edit.skullRadius);
+  }
+  state.endHistoryTransaction();
+  assert.equal(state.getArtShape("head-base").radius, 56);
+  assert.ok(Math.abs(state.getJoint("face-front-left-cheek").z - state.getJoint("head").z - 31 * 56 / 52) < 1e-7);
+  assert.deepEqual(validateRig(state.rig), []);
+  state.undo();
+  assert.equal(state.getArtShape("head-base").radius, 52);
+  assert.equal(state.getJoint("face-front-left-cheek").z - state.getJoint("head").z, 31);
 });
 
 test("head-frame reset scales its landmarks from the current head-base sphere", () => {

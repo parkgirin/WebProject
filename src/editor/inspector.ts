@@ -13,6 +13,7 @@ import {
 import type { EditorSelection, EditorViewState } from "./types.ts";
 import { COMPACT_WORKSPACE_MEDIA } from "./responsive-layout.ts";
 import { bindRangeGesture } from "./range-gesture.ts";
+import { getBasicHeadControls } from "./head-basic-controls.ts";
 
 type LivePreview = { start: () => void; end: () => void };
 
@@ -462,12 +463,22 @@ export function renderInspector(
   const defaultNasalRoot = DEFAULT_FACE_PROFILE_POINTS.find((point) => point.id === "nasal-root")!;
   const defaultNoseTip = DEFAULT_FACE_PROFILE_POINTS.find((point) => point.id === "nose-tip")!;
   const skullLocalY = (value: number) => headCenterOffsetY - faceFrameY + value * headScale;
+  const headEditMode = viewState.headEditMode ?? "basic";
+  const basicHeadControls = getBasicHeadControls(state.rig);
   const headEditorMarkup = head && leftJaw && rightJaw && leftCheek && rightCheek
     && chin && nasalRoot && noseTip && leftSkullAttach && rightSkullAttach ? `
     <section class="property-group head-workspace-properties" data-head-workspace>
       <div class="section-heading"><h2>두상 프레임</h2><span>광대 · 하관 · 코</span></div>
-      <p class="hint">머리 기준 좌표로 광대·하관·코 프레임을 조절합니다. 좌우 광대와 턱선은 항상 대칭으로 이동합니다. 두개골 접속 구와 턱선 튜브는 정면 외곽을 만들며, 광대는 정면과 측면 사이의 면 굴곡을 조절합니다.</p>
+      <div class="head-edit-modes" role="group" aria-label="두상 편집 방식">
+        <button type="button" data-head-edit-mode="basic" aria-pressed="${headEditMode === "basic"}" class="${headEditMode === "basic" ? "is-active" : ""}">기본 편집</button>
+        <button type="button" data-head-edit-mode="advanced" aria-pressed="${headEditMode === "advanced"}" class="${headEditMode === "advanced" ? "is-active" : ""}">고급 편집</button>
+      </div>
       <button type="button" data-reset-face-frame>두개골 맞춤 초기화</button>
+      ${headEditMode === "basic" ? `
+      <p class="hint">얼굴 비율을 조절하면 연결된 구가 함께 이동합니다. 슬라이더 중앙은 기본 두상 설정값입니다.</p>
+      ${basicHeadControls.map((control) => renderCenteredHeadRange(control.label, `head-basic-${control.id}`, control.min, control.max, control.value, control.defaultValue, 1)).join("")}
+      ` : `
+      <p class="hint">머리 기준 좌표로 광대·하관·코 프레임을 조절합니다. 좌우 광대와 턱선은 항상 대칭으로 이동합니다.</p>
       <h3>광대</h3>
       ${renderCenteredHeadRange("광대 폭", "head-cheek-width", 14, 34, (Math.abs(leftCheek.x) + Math.abs(rightCheek.x)) / 2, DEFAULT_FACE_CHEEKBONE_CENTER.x * headScale)}
       ${renderCenteredHeadRange("광대 높이", "head-cheek-height", 17, 37, (leftCheek.y + rightCheek.y) / 2, skullLocalY(DEFAULT_FACE_CHEEKBONE_CENTER.y))}
@@ -485,6 +496,7 @@ export function renderInspector(
       ${renderCenteredHeadRange("비근 높이", "head-nasal-root-height", Math.max(-2, -nasalRootReach - faceFrameY + (headCenterOffsetY ?? 0)), Math.min(20, nasalRootReach - faceFrameY + (headCenterOffsetY ?? 0)), nasalRoot.y, skullLocalY(defaultNasalRoot.y))}
       ${renderCenteredHeadRange("코끝 높이", "head-nose-height", 18, 42, noseTip.y, skullLocalY(defaultNoseTip.y))}
       ${renderCenteredHeadRange("코끝 전방", "head-nose-depth", 46, 70, noseTip.z - head.z, defaultNoseTip.z * headScale)}
+      `}
     </section>` : "";
 
   const selectionPanel = `
@@ -936,6 +948,17 @@ export function renderInspector(
   const bindHeadRange = (rangeSelector: string, numberSelector: string, update: (value: number) => void) => {
     bindCenteredHeadRange(element, state, rangeSelector, numberSelector, update, livePreview);
   };
+  element.querySelectorAll<HTMLButtonElement>("[data-head-edit-mode]").forEach((button) => {
+    button.addEventListener("click", () => {
+      setViewState({ headEditMode: button.dataset.headEditMode === "advanced" ? "advanced" : "basic" });
+    });
+  });
+  for (const control of basicHeadControls) {
+    bindCenteredHeadRange(element, state, `#head-basic-${control.id}`, `#head-basic-${control.id}-number`, (value) => {
+      const edit = control.edit(value);
+      state.setFaceFrameJointPositions(edit.positions, edit.skullRadius);
+    }, livePreview, 1);
+  }
   bindHeadRange("#head-jaw-width", "#head-jaw-width-number", (value) => {
     state.setFaceFrameJointPositions({
       "face-front-left-jaw": { x: -value },
@@ -1521,17 +1544,18 @@ function renderCenteredHeadRange(
   max: number,
   value: number,
   defaultValue: number,
+  precision = 0,
 ): string {
   const lower = Math.min(min, max);
   const upper = Math.max(min, max);
   const centre = Math.min(upper, Math.max(lower, defaultValue));
-  const rounded = Math.round(Math.min(upper, Math.max(lower, value)));
+  const rounded = Number(Math.min(upper, Math.max(lower, value)).toFixed(precision));
   const sliderValue = Math.round(centeredRangeToSlider(rounded, lower, upper, centre));
   return `<label class="field-label" for="${id}"><span>${escapeHtml(label)}</span>
     <div class="range-number-control">
       <input id="${id}" type="range" min="0" max="100" step="1" value="${sliderValue}"
         data-centered-range data-centered-min="${lower}" data-centered-max="${upper}" data-centered-default="${centre}" />
-      <input id="${id}-number" type="number" min="${lower}" max="${upper}" step="1" value="${rounded}" aria-label="${escapeHtml(label)} 숫자 입력" />
+      <input id="${id}-number" type="number" min="${lower}" max="${upper}" step="${10 ** -precision}" value="${rounded}" aria-label="${escapeHtml(label)} 숫자 입력" />
     </div>
   </label>`;
 }
@@ -1579,6 +1603,7 @@ function bindCenteredHeadRange(
   numberSelector: string,
   update: (value: number) => void,
   livePreview?: LivePreview,
+  precision = 0,
 ): void {
   const range = element.querySelector<HTMLInputElement>(rangeSelector);
   const number = element.querySelector<HTMLInputElement>(numberSelector);
@@ -1589,13 +1614,13 @@ function bindCenteredHeadRange(
   if (![min, max, centre].every(Number.isFinite)) return;
 
   bindInspectorRange(element, state, range, () => {
-    const value = Math.round(centeredSliderToRange(range.valueAsNumber, min, max, centre));
+    const value = Number(centeredSliderToRange(range.valueAsNumber, min, max, centre).toFixed(precision));
     if (number) number.value = String(value);
     update(value);
   }, livePreview);
   number?.addEventListener("change", () => {
     if (!Number.isFinite(number.valueAsNumber)) {
-      number.value = String(Math.round(centeredSliderToRange(range.valueAsNumber, min, max, centre)));
+      number.value = centeredSliderToRange(range.valueAsNumber, min, max, centre).toFixed(precision);
       return;
     }
     const value = Math.min(max, Math.max(min, number.valueAsNumber));

@@ -471,8 +471,8 @@ test("head, neck-base, and torso clip the neck through shared local-depth masks"
   const neckTubeMask = host.innerHTML.match(/<mask[^>]*data-tube-occlusion-face-id="neck"[^>]*>([\s\S]*?)<\/mask>/)?.[1] ?? "";
   assert.match(neckTubeMask, /data-tube-depth-occluder="shape:head-base"/);
   assert.doesNotMatch(host.innerHTML, /data-capsule-chain-outline="shoulder-chest"/);
-  assert.match(host.innerHTML, /<mask[^>]*data-polygon-tube-occlusion-face-id="neck"/);
-  assert.doesNotMatch(host.innerHTML, /data-polygon-depth-occluder="peer-capsule:shoulder-band"/);
+  assert.doesNotMatch(host.innerHTML, /data-polygon-tube-occlusion-face-id=/);
+  assert.match(neckTubeMask, /data-tube-depth-occluder="(?:shoulder-chest-surface|chest-waist-surface|waist-hip-surface)"/);
   assert.doesNotMatch(host.innerHTML, /torso-connection-outline-mask-neck/);
   assert.doesNotMatch(host.innerHTML, /<mask id="surface-occlusion-mask-neck"/);
   const neckStart = host.innerHTML.indexOf('data-render-surface="face:neck"');
@@ -643,7 +643,7 @@ test("masked surface debug colors retain registered connection coverage faces", 
   assert.equal((body.match(/class="body-face body-composite-fill connection-interior-cover"/g) ?? []).length, 3);
 });
 
-test("continuous peer sections do not depth-mask their own frame connection", () => {
+test("continuous peer sections use the same visibility masks as their frame connection", () => {
   const rig = createDefaultRig();
   rig.worldRotation = { x: 18, y: -42, z: -34 };
   rig.projectionStrength = 35;
@@ -658,12 +658,12 @@ test("continuous peer sections do not depth-mask their own frame connection", ()
 
   assert.match(host.innerHTML, /data-peer-group-id="shoulder-band"/);
   const shoulderMask = host.innerHTML.match(
-    /<mask[^>]*data-polygon-tube-occlusion-face-id="shoulder-band"[^>]*>([\s\S]*?)<\/mask>/,
+    /<mask[^>]*data-tube-occlusion-face-id="shoulder-band"[^>]*>([\s\S]*?)<\/mask>/,
   )?.[1] ?? "";
-  // The peer capsule and a sheet that references both endpoint joints are one
-  // continuous frame section. They must not cut a sampled crack through each
-  // other; unrelated overlapping surfaces remain eligible occluders.
-  assert.doesNotMatch(shoulderMask, /data-polygon-depth-occluder="(?:torso-surface(?::opposite)?|shoulder-chest-surface)"/);
+  // The shared visible-surface calculation also resolves continuous frame
+  // components. Their connection only affects the final outline.
+  assert.match(shoulderMask, /data-tube-depth-occluder="shoulder-chest-surface"/);
+  assert.doesNotMatch(shoulderMask, /data-occluder-surface-id="peer-capsule:shoulder-band"/);
 });
 
 test("upper arms join the shoulder frame while the neck owns an independent chest sphere", () => {
@@ -812,10 +812,10 @@ test("a torso polygon behind the neck does not erase the nearer tube", () => {
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
 
   const neckMask = host.innerHTML.match(
-    /<mask[^>]*data-polygon-tube-occlusion-face-id="neck"[^>]*>([\s\S]*?)<\/mask>/,
+    /<mask[^>]*data-tube-occlusion-face-id="neck"[^>]*>([\s\S]*?)<\/mask>/,
   )?.[1] ?? "";
   assert.doesNotMatch(neckMask,
-    /data-polygon-depth-occluder="(?:peer-capsule:shoulder-band|torso-surface(?::opposite)?)"/);
+    /data-tube-depth-occluder="(?:peer-capsule:shoulder-band|shoulder-chest-surface|chest-waist-surface)"/);
 });
 
 test("head sphere and an unrelated arm use the shared surface-depth rule", () => {
@@ -933,7 +933,7 @@ test("overlapping legs resolve visibility from local tube surface depth", () => 
 
   const leftMask = host.innerHTML.match(/<mask[^>]*data-tube-occlusion-face-id="left-upper-leg"[^>]*>([\s\S]*?)<\/mask>/)?.[1] ?? "";
   assert.match(leftMask, /data-tube-depth-occluder="face:right-upper-leg"/);
-  assert.match(host.innerHTML, /data-face-id="left-upper-leg"[\s\S]*?mask="url\(#tube-surface-occlusion-mask-left-upper-leg\)"|mask="url\(#tube-surface-occlusion-mask-left-upper-leg\)"[\s\S]*?data-face-id="left-upper-leg"/);
+  assert.match(host.innerHTML, /data-render-surface="face:left-upper-leg"[^>]*mask="url\(#tube-surface-occlusion-mask-face:left-upper-leg\)"/);
 });
 
 test("crossing leg tubes switch the visible surface inside the overlap", () => {
@@ -1595,9 +1595,9 @@ test("the derived chest capsule registers its tube and both endpoint surfaces", 
     ["waist-hip-tube:0", "waist-hip-surface"],
   ]) {
     const mask = host.innerHTML.match(
-      new RegExp(`<mask[^>]*data-polygon-tube-occlusion-face-id="${tubeId}"[^>]*>([\\s\\S]*?)<\\/mask>`),
+      new RegExp(`<mask[^>]*data-tube-occlusion-face-id="${tubeId}"[^>]*>([\\s\\S]*?)<\\/mask>`),
     )?.[1] ?? "";
-    assert.match(mask, new RegExp(`data-polygon-depth-occluder="${surfaceId}"`));
+    assert.match(mask, new RegExp(`data-tube-depth-occluder="${surfaceId}"`));
   }
   assert.doesNotMatch(host.innerHTML, /data-connection-interior-mask/);
   assert.match(host.innerHTML, /data-connection-coverage="shoulder-chest-surface" points="[^"]+"/);

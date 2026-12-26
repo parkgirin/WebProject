@@ -80,13 +80,20 @@ for (const angle of [0, 26, -26, 51, -51, 80, -80, 90, -120]) {
       assert.ok(definitions.length > 0);
       const maskIds = definitions.map((match) => match[1]);
       assert.equal(new Set(maskIds).size, maskIds.length, "visibility mask IDs must be unique");
+      const maskOwners = definitions.map((match) => match[2]);
+      assert.equal(new Set(maskOwners).size, maskOwners.length, "each registered surface owns one visibility mask");
       for (const [, , owner] of definitions) assert.ok(ids.includes(owner), `unknown mask owner ${owner}`);
       const ownersByMask = new Map(definitions.map(([, id, owner]) => [id, owner]));
+      const referencedMasks = new Set<string>();
       for (const [, owner, maskId] of masked.markup.matchAll(
         /data-render-surface="([^"]+)"[^>]* mask="url\(#([^)]*)\)"/g,
       )) {
-        if (ownersByMask.has(maskId)) assert.equal(ownersByMask.get(maskId), owner, `incorrect mask reference for ${owner}`);
+        if (ownersByMask.has(maskId)) {
+          assert.equal(ownersByMask.get(maskId), owner, `incorrect mask reference for ${owner}`);
+          referencedMasks.add(maskId);
+        }
       }
+      for (const maskId of maskIds) assert.ok(referencedMasks.has(maskId), `unapplied visibility mask ${maskId}`);
       assert.doesNotMatch(unmasked.markup, /data-surface-visibility-id=/);
     });
   }

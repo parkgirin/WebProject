@@ -527,6 +527,9 @@ button, input { font: inherit; }
 .inspector-tabs button { height: 38px; border: 0; border-radius: 10px; background: #f2eee7; color: #615b53; font-size: 11px; font-weight: 800; cursor: pointer; }
 .inspector-tabs button:hover { background: #e9e4dc; }
 .inspector-tabs button.is-active { background: #302d28; color: #fff; }
+.head-edit-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 6px 0; }
+.head-edit-modes button { border: 1px solid #d9d4cd; border-radius: 7px; padding: 8px; background: #f2eee7; color: #615b53; cursor: pointer; }
+.head-edit-modes button.is-active { background: #302d28; border-color: #302d28; color: #fff; }
 .inspector-panel { padding: 20px 22px 26px; }
 .inspector-details { border: 1px solid #e2ddd5; border-radius: 11px; background: #fff; }
 .inspector-details > summary { min-height: 38px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; color: #514b44; font-size: 11px; font-weight: 800; cursor: pointer; list-style: none; }

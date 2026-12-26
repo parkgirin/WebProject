@@ -2289,11 +2289,18 @@ export class RigState {
    */
   public setFaceFrameJointPositions(
     positions: Record<string, Partial<{ x: number; y: number; headZ: number; radius: number }>>,
+    skullRadius?: number,
   ): void {
     const head = this.rig.joints.find((joint) => joint.id === "head");
     const frame = this.rig.joints.find((joint) => joint.id === "face-frame");
     if (!head || !frame) return;
     let changed = false;
+    if (skullRadius !== undefined) {
+      const skull = this.rig.artShapes?.find((shape) => shape.id === "head-base" && shape.kind === "sphere");
+      if (!skull || !Number.isFinite(skullRadius) || skullRadius <= 0) return;
+      skull.radius = skullRadius;
+      changed = true;
+    }
     for (const [jointId, position] of Object.entries(positions)) {
       const joint = this.rig.joints.find((candidate) => candidate.id === jointId);
       if (!joint || joint.parentJointId !== frame.id) continue;
@@ -2309,7 +2316,7 @@ export class RigState {
         const x = position.x ?? joint.x;
         const y = frame.y + (position.y ?? joint.y) - (centerOffsetY ?? 0);
         const z = position.headZ ?? joint.z - head.z;
-        if (Math.hypot(x, y, z) + joint.radius > radius + 1e-7) continue;
+        if (Math.hypot(x, y, z) + (position.radius ?? joint.radius) > radius + 1e-7) continue;
       }
       if (position.x !== undefined && Number.isFinite(position.x)) {
         joint.x = position.x;
@@ -2332,7 +2339,7 @@ export class RigState {
         changed = true;
       }
     }
-    const updatesSkullConnection = Object.keys(positions).some((jointId) => [
+    const updatesSkullConnection = skullRadius !== undefined || Object.keys(positions).some((jointId) => [
       "face-front-left-jaw", "face-front-right-jaw",
       "face-front-left-skull-attach", "face-front-right-skull-attach",
     ].includes(jointId));
