@@ -10,7 +10,7 @@ import { RigState } from "../src/rig/rig-state.ts";
 import { applyAvatarProportionPreset } from "../src/presets/avatar-presets.ts";
 
 const torsoSurfacePoints = (markup: string) => {
-  const value = markup.match(/data-face-id="torso" data-torso-surface[^>]* points="([^"]+)/)?.[1];
+  const value = markup.match(/class="torso-rectangle-outline" points="([^"]+)/)?.[1];
   return value?.split(" ").map((point) => {
     const [x, y] = point.split(",").map(Number);
     return { x, y };
@@ -158,7 +158,7 @@ test("connected tubes always erase their shared interior joint arcs", () => {
   assert.match(maskFor("left-elbow"), /data-mask-face-id="left-upper-arm"/);
   assert.match(maskFor("left-elbow"), /data-mask-face-id="left-lower-arm"/);
   assert.match(maskFor("left-shoulder"), /data-mask-surface-id="peer-capsule:shoulder-band"/);
-  assert.match(maskFor("left-shoulder"), /data-mask-surface-id="torso-surface"/);
+  assert.doesNotMatch(maskFor("left-shoulder"), /data-mask-surface-id="torso-surface"/);
 });
 
 test("tube junctions connect when authored edges share their end joint", () => {
@@ -503,14 +503,14 @@ test("the mask toggle keeps complete geometry and disables every mask applicatio
   const unmasked = render(false);
   const bodyMarkup = (svg: string) => svg.match(/<g data-layer="body"[\s\S]*?<g data-layer="editor-guides">/)?.[0] ?? "";
 
-  assert.match(masked, /<mask[^>]*data-surface-occlusion-face-id="neck"/);
-  assert.match(bodyMarkup(masked), /mask="url\(#(?:surface-occlusion-mask-|polygon-tube-occlusion-mask-)/);
+  assert.match(masked, /<mask[^>]*data-tube-occlusion-face-id="neck"/);
+  assert.match(bodyMarkup(masked), /mask="url\(#(?:tube-surface-occlusion-mask-|surface-occlusion-mask-|polygon-tube-occlusion-mask-)/);
   assert.match(bodyMarkup(masked), /class="body-face body-composite-fill connection-interior-cover"[^>]*data-connection-coverage/);
   assert.match(bodyMarkup(unmasked), /class="show-outlines show-source-outlines"/);
   assert.doesNotMatch(unmasked, /<mask\b/, "mask-disabled rendering must not build SVG mask definitions");
   assert.doesNotMatch(bodyMarkup(unmasked), /mask="url\(#/);
   assert.doesNotMatch(bodyMarkup(unmasked), /data-connection-coverage/);
-  assert.match(bodyMarkup(unmasked), /class="body-face"[^>]*data-torso-(?:surface|transition|depth-patches)/);
+  assert.match(bodyMarkup(unmasked), /data-render-surface="shoulder-chest-surface"/);
   assert.equal(
     (masked.match(/data-face-id="neck"/g) ?? []).length,
     (unmasked.match(/data-face-id="neck"/g) ?? []).length,
@@ -598,7 +598,7 @@ test("unmasked source geometry stays inspectable from front, side, rear-side, an
     assert.match(body, /<(?:circle|polygon) class="body-joint"[^>]*data-body-joint/);
     assert.match(body, /class="body-face"[^>]*data-peer-capsule/);
     assert.doesNotMatch(body, /data-connection-coverage/);
-    assert.match(body, /class="body-face"[^>]*data-torso-(?:surface|transition|depth-patches)/);
+    assert.match(body, /data-render-surface="shoulder-chest-surface"/);
     assert.doesNotMatch(body, /(?:NaN|Infinity)/);
   }
 });
@@ -708,7 +708,7 @@ test("a shared shoulder sphere removes its tube-overlapped arc at every arm dept
       editBodyProportions: false, activeTool: "select", paintColor: "#dca27b", paintPaletteId: null,
     };
     renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
-    return host.innerHTML.match(/data-continuity-outline="torso-frame" d="([^"]+)"/)?.[1] ?? "";
+    return host.innerHTML.match(/data-continuity-outline="torso-frame"[^>]* d="([^"]+)"/)?.[1] ?? "";
   };
   const pathLength = (path: string) => [...path.matchAll(
     /M (-?[\d.e+]+) (-?[\d.e+]+) L (-?[\d.e+]+) (-?[\d.e+]+)/gi,
@@ -727,7 +727,7 @@ test("a shared shoulder sphere removes its tube-overlapped arc at every arm dept
   }
 });
 
-test("arm depth does not delete non-sphere torso silhouette segments", () => {
+test("arm depth changes the exposed torso silhouette at a projected crossing", () => {
   const renderOutline = (armDepth: number) => {
     const rig = createDefaultRig();
     rig.perspectiveEnabled = false;
@@ -749,18 +749,14 @@ test("arm depth does not delete non-sphere torso silhouette segments", () => {
       editBodyProportions: false, activeTool: "select", paintColor: "#dca27b", paintPaletteId: null,
     };
     renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
-    return host.innerHTML.match(/data-continuity-outline="torso-frame" d="([^"]+)"/)?.[1] ?? "";
+    return host.innerHTML.match(/data-continuity-outline="torso-frame"[^>]* d="([^"]+)"/)?.[1] ?? "";
   };
 
   const frontOutline = renderOutline(120);
   const backOutline = renderOutline(-120);
   assert.ok(frontOutline);
   assert.ok(backOutline);
-  assert.equal(
-    (backOutline.match(/\bM /g) ?? []).length,
-    (frontOutline.match(/\bM /g) ?? []).length,
-    "changing arm depth must not delete additional torso sheet segments",
-  );
+  assert.notEqual(backOutline, frontOutline, "local depth must affect the exposed contour at a crossing");
 });
 
 test("neck-base sphere attachment is driven by endpoint references instead of the face id", () => {
@@ -936,7 +932,7 @@ test("overlapping legs resolve visibility from local tube surface depth", () => 
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
 
   const leftMask = host.innerHTML.match(/<mask[^>]*data-tube-occlusion-face-id="left-upper-leg"[^>]*>([\s\S]*?)<\/mask>/)?.[1] ?? "";
-  assert.match(leftMask, /data-tube-depth-occluder="right-upper-leg"/);
+  assert.match(leftMask, /data-tube-depth-occluder="face:right-upper-leg"/);
   assert.match(host.innerHTML, /data-face-id="left-upper-leg"[\s\S]*?mask="url\(#tube-surface-occlusion-mask-left-upper-leg\)"|mask="url\(#tube-surface-occlusion-mask-left-upper-leg\)"[\s\S]*?data-face-id="left-upper-leg"/);
 });
 
@@ -962,8 +958,8 @@ test("crossing leg tubes switch the visible surface inside the overlap", () => {
 
   const leftMask = host.innerHTML.match(/<mask[^>]*data-tube-occlusion-face-id="left-upper-leg"[^>]*>([\s\S]*?)<\/mask>/)?.[1] ?? "";
   const rightMask = host.innerHTML.match(/<mask[^>]*data-tube-occlusion-face-id="right-upper-leg"[^>]*>([\s\S]*?)<\/mask>/)?.[1] ?? "";
-  assert.match(leftMask, /data-tube-depth-occluder="right-upper-leg"/);
-  assert.match(rightMask, /data-tube-depth-occluder="left-upper-leg"/);
+  assert.match(leftMask, /data-tube-depth-occluder="face:right-upper-leg"/);
+  assert.match(rightMask, /data-tube-depth-occluder="face:left-upper-leg"/);
 });
 
 test("leg tubes and unrelated leg joints occlude each other by surface depth", () => {
@@ -1010,7 +1006,7 @@ test("virtual peer capsule replaces the authored shoulder band with a camera-fac
   // Shoulder/hip peer bands plus eight parent-child limb capsules expose one
   // common capsule hit target each. Limb surfaces still use their stable tube
   // renderer while participating in the same selection system.
-  assert.equal(host.innerHTML.match(/<polygon[^>]*data-peer-capsule(?:\s|>)/g)?.length, 10);
+  assert.equal(host.innerHTML.match(/<polygon[^>]*data-peer-capsule(?:\s|>)/g)?.length, 11);
   assert.match(host.innerHTML, /data-peer-group-id="shoulder-band" data-face-id="shoulder-band"/);
   assert.match(host.innerHTML, /data-peer-group-id="hip-band"/);
   assert.equal(host.innerHTML.match(/data-face-id="shoulder-band"/g)?.length, 1);
@@ -1259,8 +1255,8 @@ test("authored per-item order resolves equal camera distance", () => {
   rig.perspectiveEnabled = false;
   rig.viewYRotation = 0;
   rig.worldRotation = { x: 0, y: 0, z: 0 };
-  rig.faces.find((face) => face.id === "torso")!.layerOrder = -100;
-  rig.faces.find((face) => face.id === "left-upper-arm")!.layerOrder = 100;
+  rig.faces.find((face) => face.id === "left-upper-arm")!.layerOrder = -100;
+  rig.faces.find((face) => face.id === "left-lower-arm")!.layerOrder = 100;
   const host = { innerHTML: "" } as SVGSVGElement;
   const viewState: EditorViewState = {
     outlinesVisible: true, hideSameJointEdges: true, selectedFaceId: null, selectedTarget: "joint",
@@ -1269,10 +1265,10 @@ test("authored per-item order resolves equal camera distance", () => {
   };
 
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
-  const torsoIndex = host.innerHTML.indexOf('data-render-surface="face:torso"');
-  const armIndex = host.innerHTML.indexOf('data-render-surface="face:left-upper-arm"');
-  assert.ok(torsoIndex >= 0 && armIndex >= 0);
-  assert.ok(torsoIndex < armIndex);
+  const upperIndex = host.innerHTML.indexOf('data-render-surface="face:left-upper-arm"');
+  const lowerIndex = host.innerHTML.indexOf('data-render-surface="face:left-lower-arm"');
+  assert.ok(upperIndex >= 0 && lowerIndex >= 0);
+  assert.ok(upperIndex < lowerIndex);
 });
 
 test("camera distance orders overlapping items inside one group before layer order", () => {
@@ -1461,7 +1457,7 @@ test("torso frame registration stays fixed when masks toggle across reference vi
   }
 });
 
-test("straight torso keeps its narrowed shoulder connection centered through a Y-axis turn", () => {
+test("torso control rectangle keeps its width through a Y-axis turn", () => {
   const rig = createDefaultRig();
   rig.perspectiveEnabled = false;
   rig.worldRotation = { x: 0, y: 45, z: 0 };
@@ -1475,11 +1471,11 @@ test("straight torso keeps its narrowed shoulder connection centered through a Y
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
   const torsoPoints = torsoSurfacePoints(host.innerHTML);
   assert.ok(torsoPoints);
-  assert.equal(torsoPoints.length, 6);
-  assert.ok(Math.abs((torsoPoints[0].x - torsoPoints[1].x) - (torsoPoints[5].x - torsoPoints[2].x)) < 1e-8);
+  assert.equal(torsoPoints.length, 4);
+  assert.ok(Math.abs((torsoPoints[0].x - torsoPoints[1].x) - (torsoPoints[3].x - torsoPoints[2].x)) < 1e-8);
 });
 
-test("angled torso splits its visible surface into two interpolated depth patches", () => {
+test("angled torso renders registered connection triangles with interpolated depth", () => {
   const rig = createDefaultRig();
   rig.perspectiveEnabled = false;
   rig.viewYRotation = 45;
@@ -1492,12 +1488,9 @@ test("angled torso splits its visible surface into two interpolated depth patche
 
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
 
-  assert.match(host.innerHTML, /data-torso-depth-patches="2"/);
-  const waistMask = host.innerHTML.match(
-    /<mask[^>]*data-outline-mask-joint-id="waist"[^>]*>([\s\S]*?)<\/mask>/,
-  )?.[1] ?? "";
-  assert.match(waistMask, /data-mask-surface-id="torso-surface"/);
-  assert.match(waistMask, /data-mask-surface-id="torso-surface:opposite"/);
+  assert.match(host.innerHTML, /data-render-surface="shoulder-chest-surface"/);
+  assert.match(host.innerHTML, /data-render-surface="chest-waist-surface"/);
+  assert.doesNotMatch(host.innerHTML, /data-mask-surface-id="torso-surface(?::opposite)?"/);
 });
 
 test("shoulder capsules use inner spheres for a straight torso and outer spheres for arm pivots", () => {
@@ -1516,12 +1509,10 @@ test("shoulder capsules use inner spheres for a straight torso and outer spheres
   assert.match(host.innerHTML, /data-joint-capsule data-joint-id="right-shoulder"/);
   assert.match(host.innerHTML, /data-body-joint data-joint-capsule data-joint-id="waist"/);
   const torsoPoints = torsoSurfacePoints(host.innerHTML)!;
-  assert.equal(torsoPoints.length, 6);
+  assert.equal(torsoPoints.length, 4);
   assert.deepEqual(torsoPoints.slice(0, 2), [{ x: 332, y: 224 }, { x: 268, y: 224 }]);
-  assert.ok(torsoPoints[3].y >= 320 && torsoPoints[4].y >= 320);
   assert.ok(torsoPoints[2].y > 224 && torsoPoints[2].y < 320);
-  assert.ok(torsoPoints[5].y > 224 && torsoPoints[5].y < 320);
-  assert.match(host.innerHTML, /data-torso-expansion="48,4"/);
+  assert.ok(torsoPoints[3].y > 224 && torsoPoints[3].y < 320);
 });
 
 test("torso rectangle renders asymmetric edges only on directional axes", () => {
@@ -1542,8 +1533,8 @@ test("torso rectangle renders asymmetric edges only on directional axes", () => 
   assert.equal(points[0].x, 340);
   assert.equal(points[1].x, 220);
   assert.ok(points[0].y < 224 && points[2].y > 224);
-  assert.match(host.innerHTML, /data-torso-width-axis="directional,80,40"/);
-  assert.match(host.innerHTML, /data-torso-length-axis="directional,8,56"/);
+  assert.equal(points[3].x, 340);
+  assert.equal(points[2].x, 220);
 });
 
 test("torso rectangle guide shows two virtual joints and one connected outline", () => {
@@ -1763,7 +1754,7 @@ test("generated torso connection tubes have independent visibility overrides", (
   assert.doesNotMatch(host.innerHTML, /data-torso-transition/);
 });
 
-test("side-view torso exposes shoulder depth instead of collapsing its top edge", () => {
+test("side-view torso control rectangle exposes forward depth", () => {
   const rig = createDefaultRig();
   rig.perspectiveEnabled = false;
   rig.viewYRotation = 90;
@@ -1777,11 +1768,11 @@ test("side-view torso exposes shoulder depth instead of collapsing its top edge"
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
 
   const torsoPoints = torsoSurfacePoints(host.innerHTML)!;
-  assert.equal(torsoPoints.length, 6);
+  assert.equal(torsoPoints.length, 4);
   const shoulderCenterX = (torsoPoints[0].x + torsoPoints[1].x) / 2;
-  const chestCenterX = (torsoPoints[2].x + torsoPoints[5].x) / 2;
+  const chestCenterX = (torsoPoints[2].x + torsoPoints[3].x) / 2;
   assert.ok(chestCenterX > shoulderCenterX);
-  assert.ok(torsoPoints[2].y > torsoPoints[1].y && torsoPoints[2].y < torsoPoints[3].y);
+  assert.ok(torsoPoints[2].y > torsoPoints[1].y);
 });
 
 test("shoulder hierarchy guides start at the rendered outer arm pivot", () => {

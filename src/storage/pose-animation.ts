@@ -51,6 +51,13 @@ export function parsePoseAnimationFile(text: string): PoseAnimationFile {
       throw new Error("애니메이션 키프레임 형식이 올바르지 않습니다.");
     }
     const rig = sourceKey.rig as unknown as Rig;
+    // JSON encodes missing array entries as null; restore optional frame
+    // edge references to their in-memory representation before validation.
+    for (const face of rig.faces) {
+      if (face?.frameTriangle?.edgeFaceIds && Array.isArray(face.frameTriangle.edgeFaceIds)) {
+        face.frameTriangle.edgeFaceIds = face.frameTriangle.edgeFaceIds.map((id) => id ?? undefined) as typeof face.frameTriangle.edgeFaceIds;
+      }
+    }
     normalizeRigZCoordinates(rig);
     normalizeBodyViewProfiles(rig);
     normalizeSurfaceProfiles(rig);

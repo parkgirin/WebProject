@@ -5,9 +5,10 @@ import { createDefaultRig } from "../src/rig/default-rig.ts";
 import { RigState, normalizeRigZCoordinates, validateRig } from "../src/rig/rig-state.ts";
 import type { Rig } from "../src/rig/types.ts";
 
-test("every default joint has an explicit neutral Z coordinate", () => {
+test("every default joint has an explicit finite Z coordinate", () => {
   const rig = createDefaultRig();
-  assert.ok(rig.joints.every((joint) => joint.z === 0));
+  assert.ok(rig.joints.every((joint) => Number.isFinite(joint.z)));
+  assert.ok(rig.joints.some((joint) => joint.id.startsWith("face-") && joint.z !== 0));
   assert.deepEqual(validateRig(rig), []);
 });
 

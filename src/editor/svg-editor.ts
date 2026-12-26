@@ -9,6 +9,7 @@ export function renderSvgEditor(
   rig: Rig,
   selection: EditorSelection,
   viewState: EditorViewState,
+  diagnostics?: { onSurfacesRegistered: (surfaces: readonly RenderSurface[]) => void },
 ): void {
   if (viewState.legacySphericalHeadEnabled) rig = createLegacySphericalHeadRenderRig(rig);
   const masksEnabled = viewState.masksEnabled
@@ -2047,6 +2048,9 @@ export function renderSvgEditor(
     });
     registeredConnectionCoverageSurfaces.set(surface.id, coverage);
   }
+  // Capture the exact registry consumed by the depth pass, before any masks
+  // are built. A copy keeps diagnostics from changing the rendered frame.
+  diagnostics?.onSurfacesRegistered(structuredClone([...registeredSurfaces.values()]));
   // Only an endpoint sphere belonging to the same capsule replaces its cap.
   // An authored sphere is an independent surface: retain the cap so the
   // tube has complete source geometry before the pair-depth mask trims it.
@@ -2190,11 +2194,18 @@ export function renderSvgEditor(
         order: surface.order,
         depthAt: (point: Point) => surfaceDepthAt(surface, point),
       }));
-    // Opaque tube pairs are composed by the common render stack.  Each keeps
-    // its full fill; the later (front) tube covers the earlier one along its
-    // own real silhouette.  Masking both sides turns a shared boundary into a
-    // hole, especially where the neck enters a shoulder band.
-    const candidates = [...sphereCandidates, ...polygonCandidates];
+    // Independent tubes can exchange front/back order within one overlap.
+    // Compare their local surface depths just like spheres and polygons;
+    // continuous connections are excluded by the shared relation graph.
+    const tubeCandidates = limbSurfaces
+      .filter((surface) => surface.id !== target.id && canSurfaceOcclude(target, surface))
+      .map((surface) => ({
+        id: surface.id,
+        groupId: surface.groupId,
+        order: surface.order,
+        depthAt: (point: Point) => surfaceDepthAt(surface, point),
+      }));
+    const candidates = [...sphereCandidates, ...polygonCandidates, ...tubeCandidates];
     for (const candidate of candidates) {
       const slices: Array<{ left: Point; right: Point } | null> = [];
       const isCandidateDepthInFront = (point: Point, targetDepth: number) => {

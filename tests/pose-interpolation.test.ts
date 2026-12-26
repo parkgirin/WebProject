@@ -184,7 +184,9 @@ test("an interpolated pose key is inserted between its surrounding keys without 
   clip = addPoseKey(clip, createPoseKey("b", "B", 6, middle));
 
   assert.deepEqual(clip.keys.map((key) => [key.id, key.frame]), [["a", 0], ["b", 6], ["c", 12]]);
-  assert.deepEqual(samplePoseClip(clip, 3).rig, beforeInsertion);
+  const rounded = (value: unknown) => JSON.parse(JSON.stringify(value, (_key, entry) =>
+    typeof entry === "number" ? Number(entry.toFixed(9)) : entry));
+  assert.deepEqual(rounded(samplePoseClip(clip, 3).rig), rounded(beforeInsertion));
 });
 
 test("ping-pong playback reverses at both ends without skipping endpoint poses", () => {

@@ -56,6 +56,20 @@ test("a human-v1 preset round-trips pose, proportions, and colors", () => {
     { mode: "directional", fixedSide: -1 });
 });
 
+test("legacy parent-child capsule distances do not overwrite saved rest proportions", () => {
+  const source = new RigState(createDefaultRig());
+  source.setJointZ("head", 45);
+  const parts = { pose: true, proportions: true, colors: false };
+  const preset = createRigPreset(source.rig, parts);
+  preset.proportions!.peerDistances!["neck-capsule"] = 999;
+  const target = new RigState(createDefaultRig());
+
+  applyRigPreset(target, parseRigPreset(JSON.stringify(preset)), parts);
+
+  assert.ok(Math.abs(target.getJoint("head").z - source.getJoint("head").z) < 1e-8);
+  assert.ok(Math.abs(target.getJoint("head").y - source.getJoint("head").y) < 1e-8);
+});
+
 test("a body-relative JSON pose preserves the target body's rest depth", () => {
   const source = new RigState(createDefaultRig());
   applyAvatarProportionPreset(source, "female");

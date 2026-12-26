@@ -488,34 +488,23 @@ test("lower-head frame registration stays fixed when local-depth masks toggle", 
   rig.worldRotation = { x: 0, y: 51, z: 0 };
   const render = (masksEnabled: boolean) => {
     const host = { innerHTML: "" } as SVGSVGElement;
+    let surfaces: import("../src/rig/surface-geometry.ts").RenderSurface[] = [];
     renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, {
       outlinesVisible: true, masksEnabled, selectedFaceId: null, selectedTarget: "joint",
       inspectorTab: "selection", editBodyProportions: false, activeTool: "select",
       paintColor: "#dca27b", paintPaletteId: null,
-    });
-    return host.innerHTML;
+    }, { onSurfacesRegistered: (registered) => { surfaces = [...registered]; } });
+    return { markup: host.innerHTML, surfaces };
   };
   const unmasked = render(false);
   const masked = render(true);
-  const lowerHeadIds = (markup: string) => [...markup.matchAll(/data-render-surface="([^"]+)"/g)]
-    .map((match) => match[1])
-    .filter((id) => /^(?:joint:face-|face:face-)/.test(id))
-    .sort();
-  assert.deepEqual(lowerHeadIds(masked), lowerHeadIds(unmasked));
-
-  const geometrySignature = (markup: string, id: string) => {
-    const start = markup.indexOf(`data-render-surface="${id}"`);
-    assert.ok(start >= 0, `missing ${id}`);
-    const end = markup.indexOf('data-render-surface="', start + id.length + 21);
-    const block = markup.slice(start, end >= 0 ? end : undefined);
-    return [...block.matchAll(/\s(points|d|cx|cy|r|x1|y1|x2|y2)="([^"]+)"/g)]
-      .map((match) => `${match[1]}=${match[2]}`);
-  };
-  for (const id of lowerHeadIds(masked)) {
-    assert.deepEqual(geometrySignature(masked, id), geometrySignature(unmasked, id), id);
-  }
-  assert.match(masked, /data-surface-occlusion-id="face:face-profile-fill:(?:positive|negative)"/);
-  assert.doesNotMatch(unmasked, /data-surface-occlusion-id="face:face-profile-fill:/);
+  const lowerHeadSurfaces = (surfaces: typeof masked.surfaces) => surfaces
+    .filter((surface) => /^(?:joint:face-|face:face-)/.test(surface.id))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  assert.ok(lowerHeadSurfaces(masked.surfaces).length > 0);
+  assert.deepEqual(lowerHeadSurfaces(masked.surfaces), lowerHeadSurfaces(unmasked.surfaces));
+  assert.match(masked.markup, /data-surface-occlusion-id="face:face-profile-fill:(?:positive|negative)"/);
+  assert.doesNotMatch(unmasked.markup, /data-surface-occlusion-id="face:face-profile-fill:/);
 });
 
 test("one authored nose frame keeps both derived tangent surfaces through opposite views", () => {

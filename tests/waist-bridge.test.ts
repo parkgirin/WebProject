@@ -46,7 +46,7 @@ test("hidden elbow joins distinct visible axis endpoints and hidden wrist keeps 
   rig.joints.find((joint) => joint.id === "left-wrist")!.bodyVisible = false;
   const host = { innerHTML: "" } as SVGSVGElement;
   renderSvgEditor(host, rig, { jointId: null, axisId: null, jointIds: [] }, viewState);
-  const elbowBridge = host.innerHTML.match(/<g class="joint-bridge" data-bridge-joint-id="left-elbow">[\s\S]*?<\/g>/)?.[0];
+  const elbowBridge = host.innerHTML.match(/<g class="joint-bridge" data-bridge-joint-id="left-elbow"[^>]*>[\s\S]*?<\/g>/)?.[0];
   assert.ok(elbowBridge);
   assert.match(elbowBridge, /class="body-face-outline"/);
   assert.doesNotMatch(host.innerHTML, /data-bridge-joint-id="left-wrist"/);

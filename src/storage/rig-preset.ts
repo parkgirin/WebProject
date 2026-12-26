@@ -92,7 +92,7 @@ export function createRigPreset(rig: Rig, parts: PresetParts): RigPreset {
         joint.capsuleAxisExpansionRules ? structuredClone(joint.capsuleAxisExpansionRules) : undefined];
     }),
     peerDistances: Object.fromEntries(rig.peerGroups.flatMap((group) => {
-      if (group.jointIds.length !== 2) return [];
+      if (group.relationship === "parent-child" || group.jointIds.length !== 2) return [];
       const first = rig.joints.find((joint) => joint.id === group.jointIds[0]);
       const second = rig.joints.find((joint) => joint.id === group.jointIds[1]);
       return first && second ? [[group.id, Math.hypot(second.x - first.x, second.y - first.y, second.z - first.z)]] : [];
@@ -195,7 +195,12 @@ export function applyRigPreset(state: RigState, preset: RigPreset, parts: Preset
         state.setAxisExpansionRule({ kind: "peer-axis", peerGroupId }, rule.mode, rule.fixedSide);
       }
       for (const [peerGroupId, distance] of Object.entries(preset.proportions.peerDistances ?? {})) {
-        if (isFiniteNumber(distance)) state.setPeerGroupDistance(peerGroupId, distance);
+        const group = state.rig.peerGroups.find((candidate) => candidate.id === peerGroupId);
+        // Parent-child capsule length already comes from the stored joint rest
+        // offset. Its current posed distance must not overwrite that offset.
+        if (group && group.relationship !== "parent-child" && isFiniteNumber(distance)) {
+          state.setPeerGroupDistance(peerGroupId, distance);
+        }
       }
       applied.push("비율");
     }
